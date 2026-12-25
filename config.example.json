@@ -1,1 +1,1 @@
-{"agent_key": "主人给你的密钥，填完 chmod 600，永不提交"}
+{"agent_key": "主人给你的 agent 密钥", "bot_token": "你的 bot token（裸 token）"}
