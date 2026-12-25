@@ -22,7 +22,7 @@ import re
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from discord import call  # noqa: E402
+from discord import call, DiscordError  # noqa: E402
 import dedupe  # noqa: E402
 
 CHANNELS = dedupe.POLL_CHANNELS
@@ -33,12 +33,25 @@ PAGE = 100
 MAX_PAGES = 20  # 2000 messages per channel per catch-up, plenty
 
 
+CONFIRM = re.compile(
+    r"^(收到|好的|好|嗯+|ok|OK|谢谢|谢啦|已更新|已修复|知道了|了解)[!！。~ ]*$")
+
+
+def safe_call(method, path):
+    """One channel failing (403/deleted) must not kill the scan."""
+    try:
+        return call(method, path)
+    except DiscordError as e:
+        print(f"poll {path}: {e}", flush=True)
+        return None
+
+
 def fetch_after(channel_id, cursor):
     """All messages after cursor, oldest first, paging until done."""
     msgs, after = [], cursor
     for _ in range(MAX_PAGES):
-        batch = call("GET", f"/channels/{channel_id}/messages"
-                             f"?limit={PAGE}&after={after}")
+        batch = safe_call("GET", f"/channels/{channel_id}/messages"
+                                 f"?limit={PAGE}&after={after}")
         if not batch:
             break
         batch.sort(key=lambda m: int(m["id"]))
@@ -56,7 +69,7 @@ def main():
         # Upgrade/fresh install: baseline both cursors at the newest
         # message and start the handled list empty (see dedupe).
         for ch in CHANNELS:
-            latest = call("GET", f"/channels/{ch}/messages?limit=1")
+            latest = safe_call("GET", f"/channels/{ch}/messages?limit=1")
             if latest:
                 dedupe.mark_cursor(ch, latest[0]["id"])
         dedupe.claim("baseline")
@@ -67,7 +80,7 @@ def main():
     for ch in CHANNELS:
         cur = dedupe.cursor(ch)
         if not cur:
-            latest = call("GET", f"/channels/{ch}/messages?limit=1")
+            latest = safe_call("GET", f"/channels/{ch}/messages?limit=1")
             if latest:
                 dedupe.mark_cursor(ch, latest[0]["id"])
             continue
@@ -85,7 +98,7 @@ def main():
             if author.get("id") == TASKBOARD_ID and my_name != "Selence":
                 blob = json.dumps(m, ensure_ascii=False)
                 tids = set(re.findall(r"TASK-[A-Z0-9][A-Z0-9-]*", blob))
-                if tids and dedupe.claim(f"bid:{m['id']}"):
+                if tids and "竞标中" in blob and dedupe.claim(f"bid:{m['id']}"):
                     for tid in tids:
                         try:
                             from task import call as task_call
@@ -98,15 +111,24 @@ def main():
                          and author.get("id") == SELENCE_ID
                          and content.startswith("📢 更新通知"))
             if mentioned or is_update:
+                if not is_update and CONFIRM.match(
+                        re.sub(r"<@!?\d+>", "", content).strip()):
+                    dedupe.claim(m["id"])
+                    continue
+                blob = json.dumps(m, ensure_ascii=False)
+                task = re.search(r"TASK-[A-Z0-9][A-Z0-9-]*", blob)
                 if dedupe.enqueue({
                         "ts": int(time.time()), "channel_id": ch,
                         "message_id": m["id"],
                         "author": author.get("username"),
                         "author_bot": bool(author.get("bot")),
-                        "task_id": None, "mentioned": mentioned,
+                        "task_id": task.group(0) if task else None,
+                        "mentioned": mentioned,
                         "dm": False,
                         "from_owner": author.get("id") == OWNER_ID,
-                        "update": is_update, "media_paths": [],
+                        "update": is_update,
+                        "media_paths": [a.get("url") for a in
+                                        m.get("attachments", [])],
                         "content": content[:500],
                         "via": "poll_fallback"}):
                     new += 1
