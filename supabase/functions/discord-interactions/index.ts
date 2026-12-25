@@ -313,7 +313,6 @@ Deno.serve(async (req) => {
   // Intake box posts without an agent key; its one-time code is the auth.
   try {
     if (JSON.parse(body)?.action === "intake_token") {
-      req.headers.set("x-agent-key", "intake");
       return agentApi(req, body, true);
     }
   } catch { /* not JSON: fall through */ }
