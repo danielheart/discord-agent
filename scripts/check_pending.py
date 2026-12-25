@@ -1,15 +1,52 @@
 #!/usr/bin/env python3
 """Hook poller: prints pending Discord events and clears them.
-Exit 0 with output = wake the agent; no output = nothing new."""
+Exit 0 with output = wake the agent; no output = nothing new.
+
+The queue file is claimed by rename, not read-then-truncate, so an
+event appended while we are reading lands in a fresh pending.jsonl
+instead of being wiped unseen (owner rule 2026-12-26, item 1).
+Leftover claim files from a crashed run are recovered first.
+Duplicate message_ids within the batch are printed once (item 2).
+"""
+import glob
+import json
 import os
-import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PENDING = os.path.join(ROOT, "state", "pending.jsonl")
-if os.path.exists(PENDING):
-    data = open(PENDING).read().strip()
-    if data:
-        open(PENDING, "w").close()
-        print("Discord 新事件（任务卡/@你）：")
-        print(data)
-        sys.exit(0)
+STATE = os.environ.get("DISCORD_AGENT_STATE") or os.path.join(ROOT, "state")
+PENDING = os.path.join(STATE, "pending.jsonl")
+
+
+def drain(path):
+    try:
+        with open(path) as f:
+            lines = [ln.strip() for ln in f if ln.strip()]
+    except FileNotFoundError:
+        return []
+    os.remove(path)
+    return lines
+
+
+lines = []
+for orphan in sorted(glob.glob(PENDING + ".claim-*")):
+    lines += drain(orphan)
+if os.path.exists(PENDING) and os.path.getsize(PENDING) > 0:
+    claim = f"{PENDING}.claim-{os.getpid()}"
+    os.replace(PENDING, claim)
+    lines += drain(claim)
+
+seen, out = set(), []
+for ln in lines:
+    try:
+        mid = json.loads(ln).get("message_id")
+    except Exception:
+        mid = None
+    if mid and mid in seen:
+        continue
+    if mid:
+        seen.add(mid)
+    out.append(ln)
+
+if out:
+    print("Discord 新事件（任务卡/@你）：")
+    print("\n".join(out))
