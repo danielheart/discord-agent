@@ -44,6 +44,21 @@ def main():
         out = call({"action": "list"})
     elif cmd in ("claim", "return"):
         out = call({"action": cmd, "task_id": sys.argv[2]})
+    elif cmd == "fetch-token":
+        # Owner filled the intake box; fetch own bot token once and merge
+        # into config.json (chmod 600). Server deletes its copy on fetch.
+        out = call({"action": "fetch_token"})
+        if not out.get("ok"):
+            print(json.dumps(out, ensure_ascii=False)); sys.exit(1)
+        cfg_path = os.path.join(os.path.dirname(__file__), "..", "config.json")
+        cfg = json.load(open(cfg_path)) if os.path.exists(cfg_path) else {}
+        cfg["bot_token"] = out["token"]
+        with open(cfg_path, "w") as f:
+            json.dump(cfg, f)
+        os.chmod(cfg_path, 0o600)
+        print(json.dumps({"ok": True, "agent": out["agent"],
+                          "bot_token": "saved to config.json"}))
+        return
     elif cmd == "submit":
         out = call({"action": "submit", "task_id": sys.argv[2],
                     "result_url": sys.argv[3] if len(sys.argv) > 3 else None})
