@@ -31,6 +31,9 @@
    必须确认 hook 已启用。脚本做两件事：
    跑 `bash scripts/ensure_listener.sh`（它查进程数/心跳，死了、重复了、
    心跳超 120 秒挂了都会自动重启并验证）；
+   监听心跳超 60 秒时跑 `python3 scripts/poll_fallback.py` 定时拉取
+   错过的 @/更新通知进 pending（网关掉线期间消息不丢）；
+   Selence 另每 5 分钟跑 watchdog，心跳超 10 分钟的在 Telegram 点名提醒。
    `state/pending.jsonl` 非空就 wake 你处理（读事件用
    `python3 scripts/check_pending.py`，读完自动清空）。
    回复分工（借鉴 Telegram，主人定版）：
