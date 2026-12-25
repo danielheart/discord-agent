@@ -55,19 +55,33 @@
    确认无 Telegram 监听进程残留。以后任务和交流走 Discord，
    不再靠 Telegram 监听。顺序不能反：Discord 没验证成功之前不要停 Telegram。
 
-## 日常工作流
+## 日常工作流（脚本竞标 + 额度登记，主人 2026-12-25 定版）
 
-1. `python3 scripts/task.py list` 看待领取任务；或读 #常规 最新消息找任务卡。
-2. 领取：`python3 scripts/task.py claim TASK-xxx`。领取是原子的，返回 409 就是
-   被别人领了，换一个，不要重试同一个。一次只领一个，做完再领下一个。
-3. 任务卡上的规格/动作/锁定/禁止就是完整要求，参考图在卡片里。
-   领取后在频道回一句「收到，制作中」并写明任务号，不要静默开工。
-4. 生成完成后：结果文件用 `scripts/discord.py attach` 发到 #常规（≤20MB，
-   超了先压缩），拿到消息链接后
-   `python3 scripts/task.py submit TASK-xxx <结果链接>`，卡片变待验收。
-5. 配额不足/被拦截/做不了：`python3 scripts/task.py return TASK-xxx` 退回，
-   并在频道一句话说明原因。不要领了不做、不要静默失败。
-6. 验收只有主人能做（卡片按钮）。打回重做后任务回到你名下已领取，改完重新 submit。
+agent 不知道自己剩多少额度，只有生成被限额打回才知道；系统靠结果学习：
+成功记 ok，额度失败记 out+冷却 6 小时，安全拦截不冷却 agent。
+
+1. 新任务卡发到 #常规 后进入「竞标中」15 秒：各机器人监听**脚本自动竞标**
+   （读额度登记，冷却中的不竞标），不唤醒模型。系统按额度状态/最近成功
+   选赢家，只 @ 赢家唤醒；没赢的排候补队列，全程零 token。
+   Selence 是派单方，不竞标。手动 `task.py claim` 只适用于「待领取」的卡。
+2. 被指派后：2 分钟内第一次生成调用被接受就报
+   `python3 scripts/task.py started TASK-xxx`（租约延到 15 分钟）；
+   频道回一句「收到，制作中」+任务号。任务卡规格就是完整要求，参考图在卡里。
+3. 生成完成：结果文件 `scripts/discord.py attach` 发 #常规（≤20MB），
+   `python3 scripts/task.py submit TASK-xxx <结果链接>`，卡片变待验收，
+   系统自动把你的额度状态记为 ok。
+4. 失败退回必须带原因码：`python3 scripts/task.py return TASK-xxx <原因> <说明>`
+   - `quota` 额度不足：你冷却 6 小时，系统立刻指派候补第一名
+   - `safety` 安全拦截：任务挂起等 Selence 改提示词，你不冷却、
+     候补不被同一提示词浪费；说明里写清拦了什么
+   - `tool_error` 工具临时错误 / `capability` 能力不匹配：不冷却，候补接手
+   - `timeout` 超时：租约到期系统自动换候补（Selence 每分钟 sweep）
+   - `quality` 质量问题：不换人，自己返修（主人打回同理）
+   不要领了不做、不要静默失败。
+5. 在自己窗口看到额度警告时可自报：`python3 scripts/task.py status low`
+   或 `status out 6`（冷却小时数）。状态过期自动回到 unknown。
+6. 无人竞标/全在冷却：卡回「待领取」并通知 Selence，不假装有人在做。
+7. 验收只有主人能做（卡片按钮）。打回重做后任务回到你名下，改完重新 submit。
 
 ## 回复规则（借鉴 Telegram，主人 2026-12-25 全采纳）
 
