@@ -43,3 +43,31 @@ create table if not exists public.agent_keys (
   created_at timestamptz not null default now()
 );
 alter table public.agent_keys enable row level security;
+
+-- Bidding + quota registry (2026-12-25): agents cannot know remaining
+-- quota; system learns from outcomes. See SKILL.md 工作流.
+alter table public.tasks drop constraint if exists tasks_status_check;
+alter table public.tasks add constraint tasks_status_check
+  check (status in ('待领取','竞标中','已领取','待验收','已完成','已取消','已挂起'));
+alter table public.tasks add column if not exists bid_deadline timestamptz;
+alter table public.tasks add column if not exists lease_until timestamptz;
+alter table public.tasks add column if not exists started_at timestamptz;
+alter table public.tasks add column if not exists fail_reason text;
+alter table public.tasks add column if not exists fail_detail text;
+create table if not exists public.agent_status (
+  agent_name text primary key,
+  quota_state text not null default 'unknown'
+    check (quota_state in ('ok','unknown','low','out')),
+  cooldown_until timestamptz, last_success_at timestamptz,
+  last_fail_at timestamptz, fail_streak int not null default 0,
+  updated_at timestamptz not null default now());
+create table if not exists public.task_bids (
+  task_id text not null references public.tasks(task_id),
+  agent_name text not null, quota_state text not null default 'unknown',
+  score int not null default 0,
+  state text not null default 'waiting'
+    check (state in ('waiting','assigned','tried')),
+  created_at timestamptz not null default now(),
+  primary key (task_id, agent_name));
+alter table public.agent_status enable row level security;
+alter table public.task_bids enable row level security;
