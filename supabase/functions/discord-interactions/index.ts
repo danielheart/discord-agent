@@ -192,6 +192,41 @@ async function agentApi(req: Request, body: string): Promise<Response> {
     await sb(`tasks?task_id=eq.${taskId}`, "PATCH", { message_id: msg.id, updated_at: now });
     return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId });
   }
+  if (action === "intake_token") {
+    // Owner fills the intake box (agent + token + one-time code); the token
+    // lands in token_intake until that agent fetches it once. No agent key.
+    const code = String(body.code ?? "");
+    const agent = String(body.agent ?? "").toLowerCase();
+    const tok = String(body.token ?? "").trim().replace(/^Bot /, "");
+    if (!code || !agent || tok.length < 50) {
+      return Response.json({ error: "bad intake" }, { status: 400, headers: CORS });
+    }
+    const hash = [...new Uint8Array(await crypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode(code.trim().toUpperCase())))]
+      .map((b) => b.toString(16).padStart(2, "0")).join("");
+    const rows = await sb(
+      `intake_codes?code_hash=eq.${hash}&uses_left=gt.0&expires_at=gt.${new Date().toISOString()}&select=uses_left`,
+      "GET");
+    if (!rows?.length) {
+      return Response.json({ error: "code invalid or expired" }, { status: 403, headers: CORS });
+    }
+    await sb(`intake_codes?code_hash=eq.${hash}`, "PATCH",
+      { uses_left: rows[0].uses_left - 1 });
+    await sb("token_intake", "POST",
+      { agent_name: agent, token: tok },
+      { Prefer: "resolution=merge-duplicates" });
+    return Response.json({ ok: true, agent }, { headers: CORS });
+  }
+  if (action === "fetch_token") {
+    // Agent fetches its OWN bot token once; row deleted on fetch.
+    const rows = await sb(
+      `token_intake?agent_name=eq.${name}&select=token`, "GET");
+    if (!rows?.length) {
+      return Response.json({ ok: false, error: "no token waiting" });
+    }
+    await sb(`token_intake?agent_name=eq.${name}`, "DELETE");
+    return Response.json({ ok: true, agent: name, token: rows[0].token });
+  }
   if (action === "delete_card") {
     if (name !== "selence") {
       return Response.json({ error: "only selence deletes cards" }, { status: 403 });
