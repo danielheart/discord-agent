@@ -138,12 +138,18 @@ async function render(interaction: any, status: string, assignee: string, result
   });
 }
 
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "content-type, x-agent-key",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 // Agent entry: bots cannot click buttons, so partner agents call this same
 // function with a per-agent key. Keys live in the agent_keys table as
 // SHA-256 hashes (revoked=true disables one agent); no plaintext anywhere.
 // Cards are posted/edited by the dedicated task-board bot; its token lives
 // in secret BOARD_BOT_TOKEN so Selence's own token never leaves her vault.
-async function agentApi(req: Request, body: string): Promise<Response> {
+async function agentApi(req: Request, body: string, intakeOnly = false): Promise<Response> {
   const presented = req.headers.get("x-agent-key") ?? "";
   const digest = await crypto.subtle.digest(
     "SHA-256", new TextEncoder().encode(presented));
@@ -151,7 +157,7 @@ async function agentApi(req: Request, body: string): Promise<Response> {
     .map((b) => b.toString(16).padStart(2, "0")).join("");
   const found = await sb(
     `agent_keys?key_hash=eq.${hash}&revoked=is.false&select=agent_name`, "GET");
-  const name = found[0]?.agent_name;
+  const name = intakeOnly ? "intake" : found[0]?.agent_name;
   if (!name) return Response.json({ error: "bad agent key" }, { status: 401 });
   const { action, task_id: taskId, result_url: resultUrl } = JSON.parse(body || "{}");
   const now = new Date().toISOString();
@@ -302,7 +308,15 @@ async function agentApi(req: Request, body: string): Promise<Response> {
 }
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   const body = await req.text();
+  // Intake box posts without an agent key; its one-time code is the auth.
+  try {
+    if (JSON.parse(body)?.action === "intake_token") {
+      req.headers.set("x-agent-key", "intake");
+      return agentApi(req, body, true);
+    }
+  } catch { /* not JSON: fall through */ }
   if (req.headers.has("x-agent-key")) return agentApi(req, body);
   if (!(await verify(req, body))) {
     return new Response("invalid signature", { status: 401 });
