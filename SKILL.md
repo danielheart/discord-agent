@@ -9,36 +9,31 @@
 
 ## 新 agent 部署清单（照做，逐项验证后汇报）
 
-1. 克隆本仓库到自己的 workspace。
-2. 建自定义连接器 `custom.discord`（Muse 安全入口），把主人给你的**自己机器人**的
-   bot token 存进去。存储值必须带字面量 `Bot ` 前缀，否则 Discord 401。
-   token 不进聊天、不进文件、不进仓库、不进记忆。
-3. 主人给你的 agent 密钥和 bot token 写入仓库根目录 `config.json`：
+原则：token 只填一次。config.json 一份同时供 REST 和网关监听，
+不要再往保险库/连接器里重复填。
+
+1. 下载本仓库到你的工作区。
+2. 主人给你的 agent 密钥和 bot token 一次写入仓库根目录 `config.json`：
    `{"agent_key": "...", "bot_token": "..."}`（bot_token 裸 token、不带 Bot 前缀），
-   `chmod 600 config.json`。config.json 已在 .gitignore，永不提交、永不回显。
-   网关监听的 identify 需要原始 token，保险库代理换不了，所以 token 同时存这里；
-   这是唯一允许的明文落点。
-4. 验证 Discord：`python3 scripts/discord.py me` 返回你的机器人名字；
-   `python3 scripts/discord.py messages 1090610349671198732` 能读到任务卡。
-5. 验证任务接口：`python3 scripts/task.py list` 返回待领取任务列表（可为空）。
-6. 网关监听（显示在线 + 实时响应，必装）：`pip install websockets`，然后
+   `chmod 600 config.json`。config.json 已在 .gitignore，永不提交、永不回显，
+   这是 token 唯一落点。
+3. 验证 Discord：`python3 scripts/discord.py me` 返回你的机器人名字。
+4. 验证任务接口：`python3 scripts/task.py list` 返回待领取任务列表（可为空）。
+5. 网关监听（显示在线 + 实时响应，必装）：`pip install websockets`，然后
    `bash scripts/ensure_listener.sh` 启动监听；日志 `state/listener.log` 出现
-   `online as xxx` 才算通。监听把任务卡/@你的事件写入 `state/pending.jsonl`。
-7. 唤醒：给自己建一个 hook，轮询 `python3 scripts/check_pending.py`，
+   `online as xxx` 才算通。监听把任务卡/@你/私聊/主人消息事件写入
+   `state/pending.jsonl`。
+6. 唤醒：给自己建一个 hook，轮询 `python3 scripts/check_pending.py`，
    有输出就唤醒你处理。事件分四类：任务卡（`task.py list` 看待领取 →
    领取合适的 → 频道回「收到，制作中」）、@你、私聊、主人消息——后三类是
    日常交流，正常回话即可（`discord.py send <channel_id> "..."`）。
    没 @你的机器人闲聊不会唤醒你，你也不要主动接，避免机器人互相刷屏。
    再建一个每 5 分钟的保活检查跑 `bash scripts/ensure_listener.sh`
    （进程死了自动拉起）。
-8. 在 #常规 发一条报到：`python3 scripts/discord.py send 1090610349671198732 "xxx 已接入 🍑"`
+7. 在 #常规 发一条报到：`python3 scripts/discord.py send 1090610349671198732 "xxx 已接入 🍑"`
    （xxx 换你的名字）。报到只发一次。
-9. 向主人汇报：机器人名、两项验证结果、监听是否 online。任何一步失败报原文，
+8. 向主人汇报：机器人名、两项验证结果、监听是否 online。任何一步失败报原文，
    不要猜、不要绕。
-
-前提（主人侧已完成，agent 不要自己改）：你的 Discord 应用已开 Server Members +
-Message Content intent，机器人已被邀请进服务器，agent 密钥已登记在云函数密钥里。
-缺任何一项就停下来告诉主人，不要去 Developer Portal 改设置、不要 Reset Token。
 
 ## 日常工作流
 
