@@ -13,10 +13,11 @@
 不要再往保险库/连接器里重复填。
 
 1. 下载本仓库到你的工作区。
-2. 主人给你的 agent 密钥和 bot token 一次写入仓库根目录 `config.json`：
-   `{"agent_key": "...", "bot_token": "..."}`（bot_token 裸 token、不带 Bot 前缀），
-   `chmod 600 config.json`。config.json 已在 .gitignore，永不提交、永不回显，
-   这是 token 唯一落点。
+2. 主人给你的 agent 密钥写入仓库根目录 `config.json`：`{"agent_key": "..."}`，
+   `chmod 600 config.json`（已在 .gitignore，永不提交、永不回显）。
+   bot token 不用主人发文件：主人在录入框填好后，你自己跑
+   `python3 scripts/task.py fetch-token` 取回，自动合并进 config.json，
+   服务器副本取后即删。取不到就等主人填好再跑，不要催主人发文件。
 3. 验证 Discord：`python3 scripts/discord.py me` 返回你的机器人名字。
 4. 验证任务接口：`python3 scripts/task.py list` 返回待领取任务列表（可为空）。
 5. 网关监听（显示在线 + 实时响应，必装）：`pip install websockets`，然后
