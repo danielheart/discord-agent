@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import urllib.request
+import time
 import urllib.error
 
 ENDPOINT = ("https://jirokbskgflcwtyidpkz.supabase.co"
@@ -30,20 +31,39 @@ def call(payload):
         ENDPOINT, data=json.dumps(payload).encode(), method="POST")
     req.add_header("Content-Type", "application/json")
     req.add_header("x-agent-key", agent_key())
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read())
-    except urllib.error.HTTPError as e:
-        print(e.read().decode("utf-8", "replace"))
-        sys.exit(1)
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.loads(resp.read())
+        except (ConnectionError, urllib.error.URLError):
+            if attempt == 2:
+                raise
+            time.sleep(2)  # edge connection resets happen; actions are state-guarded
+        except urllib.error.HTTPError as e:
+            print(e.read().decode("utf-8", "replace"))
+            sys.exit(1)
 
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
     if cmd == "list":
         out = call({"action": "list"})
-    elif cmd in ("claim", "return"):
+    elif cmd == "claim":
         out = call({"action": cmd, "task_id": sys.argv[2]})
+    elif cmd in ("bid", "assign", "started"):
+        out = call({"action": cmd, "task_id": sys.argv[2]})
+    elif cmd == "return":
+        # Reason code required: quota|safety|tool_error|timeout|quality|capability
+        # quota cools the agent down 6h; safety suspends the task for prompt
+        # revision without cooling the agent or burning standby bidders.
+        out = call({"action": "return", "task_id": sys.argv[2],
+                    "reason": sys.argv[3] if len(sys.argv) > 3 else "tool_error",
+                    "detail": " ".join(sys.argv[4:]) or None})
+    elif cmd == "status":
+        out = call({"action": "status", "quota_state": sys.argv[2],
+                    "cooldown_hours": float(sys.argv[3]) if len(sys.argv) > 3 else 6})
+    elif cmd == "sweep":
+        out = call({"action": "sweep"})
     elif cmd == "intake-code":
         # Mint a one-use intake code bound to yourself; embed it in the
         # input-box widget you show the owner (see docs/intake-widget.md).
