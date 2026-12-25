@@ -235,10 +235,16 @@ async def run():
     while True:
         url = resume_url or GATEWAY
         try:
-            # proxy=True: use env proxy; direct wss handshake times out
-            # in some agent environments (Paul, 2026-12-25).
+            # Direct by default; some environments need the env proxy
+            # (Paul: direct handshake timed out) -> set
+            # "gateway_proxy": true in config.json there. Forcing proxy
+            # everywhere made stable direct links flap offline.
+            cfg = json.load(open(os.path.join(ROOT, "config.json")))
+            proxy = True if cfg.get("gateway_proxy") else None
             async with websockets.connect(url, max_size=2**22,
-                                          proxy=True) as ws:
+                                          proxy=proxy,
+                                          ping_interval=20,
+                                          ping_timeout=20) as ws:
                 hello = json.loads(await ws.recv())
                 interval = hello["d"]["heartbeat_interval"] / 1000
 
@@ -352,7 +358,7 @@ async def run():
                                     "content": content[:500]})
                 hb.cancel()
         except Exception as e:  # network drop etc: reconnect with backoff
-            print(f"gateway error: {e}; retry in {backoff}s", flush=True)
+            print(f"{time.strftime('%H:%M:%S')} gateway error: {e}; retry in {backoff}s", flush=True)
         await asyncio.sleep(backoff)
         backoff = min(backoff * 2, 60)
 
