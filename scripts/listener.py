@@ -248,9 +248,13 @@ async def run():
                         from_owner = author.get("id") == OWNER_ID
                         # Wake for: task cards, @self, DMs. Owner @others
                         # and unmentioned bot chatter never wake.
+                        # Update-channel wake only for unmentioned notices;
+                        # @mentions/DMs get fast reply in EVERY channel,
+                        # including the update channel.
                         is_update = bool(UPDATE_CHANNEL_ID) and \
                             d.get("channel_id") == UPDATE_CHANNEL_ID and \
-                            (from_owner or author.get("username") == "Selence")
+                            (from_owner or author.get("username") == "Selence") and \
+                            not mentioned and not is_dm
                         # Task card in bidding: script bids, model sleeps.
                         # Only the winner gets @-mentioned and wakes.
                         if task and "竞标中" in blob and not mentioned:
