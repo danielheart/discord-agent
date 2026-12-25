@@ -135,15 +135,19 @@ async function render(interaction: any, status: string, assignee: string, result
 }
 
 // Agent entry: bots cannot click buttons, so partner agents call this same
-// function with a per-agent key (Supabase secret AGENT_KEYS="sunny:key,...").
+// function with a per-agent key. Keys live in the agent_keys table as
+// SHA-256 hashes (revoked=true disables one agent); no plaintext anywhere.
 // Card edits need the Selence bot token in secret DISCORD_BOT_TOKEN;
 // without it the DB still updates and the card refreshes on next button tap.
 async function agentApi(req: Request, body: string): Promise<Response> {
-  const keys = Object.fromEntries(
-    (Deno.env.get("AGENT_KEYS") ?? "").split(",").filter(Boolean)
-      .map((pair) => { const i = pair.indexOf(":"); return [pair.slice(i + 1), pair.slice(0, i)]; }),
-  );
-  const name = keys[req.headers.get("x-agent-key") ?? ""];
+  const presented = req.headers.get("x-agent-key") ?? "";
+  const digest = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(presented));
+  const hash = [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  const found = await sb(
+    `agent_keys?key_hash=eq.${hash}&revoked=is.false&select=agent_name`, "GET");
+  const name = found[0]?.agent_name;
   if (!name) return Response.json({ error: "bad agent key" }, { status: 401 });
   const { action, task_id: taskId, result_url: resultUrl } = JSON.parse(body || "{}");
   const now = new Date().toISOString();
