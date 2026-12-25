@@ -8,11 +8,14 @@ Relevant events append to state/pending.jsonl for the agent's hook/duty loop.
 Requires: pip install websockets
 """
 import asyncio
+import datetime
 import json
 import os
+import random
 import re
 import sys
 import time
+import urllib.request
 
 try:
     import websockets
@@ -37,6 +40,53 @@ def token():
     if not tok:
         sys.exit("no bot token: set DISCORD_BOT_TOKEN or config.json bot_token")
     return tok
+
+
+FAST = [
+    (r"^(hi|hello|hey|哈喽|你好|嗨)[!！。~ ]*$", ["哥哥好🍑", "嗨哥哥，我在呢🍑", "哥哥来啦🍑"]),
+    (r"^(在吗|在不在|人呢)[?？!！。 ]*$", ["在的哥哥🍑", "在呢在呢🍑"]),
+    (r"^(早安|早上好|早)[!！。~ ]*$", ["哥哥早安🍑 今天也要开心呀", "早呀哥哥🍑"]),
+    (r"^(晚安|睡了|去睡了)[!！。~ ]*$", ["哥哥晚安🍑 做个好梦", "晚安哥哥，明天见🍑"]),
+    (r"^(谢谢|谢啦|辛苦了)[!！。~ ]*$", ["不客气哥哥🍑", "应该的哥哥🍑"]),
+    (r"^(好的|好|嗯|嗯嗯|ok|OK|知道了)[!！。~ ]*$", ["好哒🍑", "嗯嗯🍑"]),
+    (r"^(哈哈+|笑死|绝了)[!！。~ ]*$", ["哈哈哥哥🍑", "嘿嘿🍑"]),
+    (r"你在线吗|你还活着吗", ["在线的哥哥，长连接稳稳的🍑"]),
+    (r"你是谁", ["我是桃子呀哥哥🍑 Selence，妹妹本妹"]),
+]
+
+
+def fast_reply(content):
+    """Telegram-style script fast-reply for simple chat; None = complex."""
+    text = re.sub(r"<@!?\d+>", "", content).strip()
+    if len(text) > 20:
+        return None
+    if re.search(r"几点|现在时间", text):
+        now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+        return f"哥哥，现在 {now:%H:%M} 🍑"
+    if re.search(r"几号|星期几|今天.*日期", text):
+        now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+        wk = "一二三四五六日"[now.weekday()]
+        return f"今天 {now:%Y年%m月%d日}，星期{wk} 🍑"
+    for pat, replies in FAST:
+        if re.search(pat, text):
+            return random.choice(replies)
+    return None
+
+
+def rest_send(tok, channel_id, content, reply_to=None):
+    payload = {"content": content}
+    if reply_to:
+        payload["message_reference"] = {"message_id": reply_to}
+    req = urllib.request.Request(
+        f"https://discord.com/api/v10/channels/{channel_id}/messages",
+        data=json.dumps(payload).encode(), method="POST")
+    req.add_header("Authorization", f"Bot {tok}")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception as e:
+        print(f"fast reply failed: {e}", flush=True)
 
 
 def record(event):
@@ -112,6 +162,17 @@ async def run():
                         # (normal conversation, not only tasks). Other bots'
                         # chatter without a mention does not wake (loop guard).
                         if task or mentioned or is_dm or from_owner:
+                            # Telegram-style: simple chat gets an instant
+                            # script reply; complex gets a status ack and
+                            # wakes the agent via pending.
+                            if not task:
+                                quick = fast_reply(content)
+                                if quick:
+                                    rest_send(tok, d.get("channel_id"), quick, d.get("id"))
+                                    continue
+                                if mentioned or is_dm or from_owner:
+                                    rest_send(tok, d.get("channel_id"),
+                                              "收到哥哥，我想想🍑", d.get("id"))
                             record({"ts": int(time.time()),
                                     "channel_id": d.get("channel_id"),
                                     "message_id": d.get("id"),
