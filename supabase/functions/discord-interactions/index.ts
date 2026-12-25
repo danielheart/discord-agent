@@ -216,9 +216,10 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
   if (action === "intake_token") {
     // Owner fills the intake box (agent + token + one-time code); the token
     // lands in token_intake until that agent fetches it once. No agent key.
-    const code = String(body.code ?? "");
-    const agent = String(body.agent ?? "").toLowerCase();
-    const tok = String(body.token ?? "").trim().replace(/^Bot /, "");
+    const parsed = JSON.parse(body);
+    const code = String(parsed.code ?? "");
+    const agent = String(parsed.agent ?? "").toLowerCase();
+    const tok = String(parsed.token ?? "").trim().replace(/^Bot /, "");
     if (!code || !agent || tok.length < 50) {
       return Response.json({ error: "bad intake" }, { status: 400, headers: CORS });
     }
