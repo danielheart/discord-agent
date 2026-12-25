@@ -33,3 +33,13 @@ insert into public.tasks (task_id, title, type, channel_id, message_id) values
   ('TASK-101', '生视频 · 圣诞转场手势舞', '视频', '1090610349671198732', '1585943792836415571'),
   ('TASK-102', '生图 · 东山口咖啡馆日常', '图片', '1090610349671198732', '1585943810758672526')
 on conflict (task_id) do nothing;
+
+-- Per-agent API keys for the cloud function's agent entry.
+-- Only SHA-256 hashes are stored; revoked=true disables one agent.
+create table if not exists public.agent_keys (
+  agent_name text primary key,
+  key_hash text not null unique,
+  revoked boolean not null default false,
+  created_at timestamptz not null default now()
+);
+alter table public.agent_keys enable row level security;
