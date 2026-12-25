@@ -34,7 +34,16 @@ PENDING = os.path.join(STATE, "pending.jsonl")
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
 INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15)
 # GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
-OWNER_ID = "740105778232295485"  # danielheart: his messages always wake the agent
+OWNER_ID = "740105778232295485"  # danielheart
+# Update-notice channel: messages there from owner/Selence wake every
+# agent to upgrade, no @ needed. Set in config.json "update_channel_id".
+def _update_channel():
+    try:
+        cfg = json.load(open(os.path.join(ROOT, "config.json")))
+        return str(cfg.get("update_channel_id", ""))
+    except Exception:
+        return ""
+UPDATE_CHANNEL_ID = _update_channel()
 
 
 def token():
@@ -208,13 +217,16 @@ async def run():
                         from_owner = author.get("id") == OWNER_ID
                         # Wake for: task cards, @self, DMs. Owner @others
                         # and unmentioned bot chatter never wake.
-                        if task or mentioned or is_dm:
+                        is_update = bool(UPDATE_CHANNEL_ID) and \
+                            d.get("channel_id") == UPDATE_CHANNEL_ID and \
+                            (from_owner or author.get("username") == "Selence")
+                        if task or mentioned or is_dm or is_update:
                             is_bot = bool(author.get("bot"))
                             # Pure confirmations never get a reply, even
                             # when they @ us (confirmation-loop guard).
                             if not task and is_confirm(content):
                                 continue
-                            if not task and not is_bot:
+                            if not task and not is_bot and not is_update:
                                 # Humans: simple chat script fast-reply;
                                 # complex gets typing + status ack, then
                                 # wakes the agent. Guild replies carry no
@@ -238,6 +250,7 @@ async def run():
                                     "task_id": task.group(0) if task else None,
                                     "mentioned": bool(mentioned),
                                     "dm": is_dm, "from_owner": from_owner,
+                                    "update": is_update,
                                     "media_paths": download_attachments(d),
                                     "content": content[:500]})
                 hb.cancel()
