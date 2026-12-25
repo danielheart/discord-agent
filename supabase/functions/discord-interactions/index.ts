@@ -192,6 +192,21 @@ async function agentApi(req: Request, body: string): Promise<Response> {
     await sb(`tasks?task_id=eq.${taskId}`, "PATCH", { message_id: msg.id, updated_at: now });
     return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId });
   }
+  if (action === "delete_card") {
+    if (name !== "selence") {
+      return Response.json({ error: "only selence deletes cards" }, { status: 403 });
+    }
+    const boardToken = Deno.env.get("BOARD_BOT_TOKEN");
+    const task = (await sb(`tasks?task_id=eq.${taskId}&select=channel_id,message_id`, "GET"))[0];
+    if (boardToken && task?.channel_id && task?.message_id) {
+      await fetch(
+        `https://discord.com/api/v10/channels/${task.channel_id}/messages/${task.message_id}`,
+        { method: "DELETE", headers: { Authorization: `Bot ${boardToken}` } });
+    }
+    await sb(`task_events?task_id=eq.${taskId}`, "DELETE");
+    await sb(`tasks?task_id=eq.${taskId}`, "DELETE");
+    return Response.json({ ok: true, deleted: taskId });
+  }
   if (action === "list") {
     const rows = await sb("tasks?status=eq." + enc("待领取") +
       "&select=task_id,title,type,status,created_at&order=created_at", "GET");
