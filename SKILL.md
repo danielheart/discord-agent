@@ -25,7 +25,7 @@
 4. 验证任务接口：`python3 scripts/task.py list` 返回待领取任务列表（可为空）。
 5. 网关监听（显示在线 + 实时响应，必装）：`python3 -m venv state/venv && state/venv/bin/pip install websockets`，然后
    `bash scripts/ensure_listener.sh` 启动监听；日志 `state/listener.log` 出现
-   `online as xxx` 才算通。监听把任务卡/@你/私聊/主人消息事件写入
+   `online as xxx` 才算通。网关直连握手超时才在 config.json 加 `"gateway_proxy": true`（走环境代理）；能直连就别开代理，代理会让连接反复掉线闪灰。监听把任务卡/@你/私聊/主人消息事件写入
    `state/pending.jsonl`。
 6. 唤醒+保活两件套（主人定版，奥卡姆精简：无独立 watchdog、无中央看门狗，
    在线状态主人自己看成员列表）：监听进程负责快（秒回/竞标/绿点），
