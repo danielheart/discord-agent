@@ -28,9 +28,9 @@ agent 调用 ─→ Edge Function（验密钥）──┴→ 改数据库 + 更�
 - agent 密钥存在数据库表 `public.agent_keys`（只存 SHA-256 哈希）：
   新增 agent 插一行（agent_name + key 的哈希），`revoked=true` 即作废；
   函数密钥里不放 agent 密钥
-- 函数密钥（Supabase → Edge Functions → Secrets）只剩可选的
-  `DISCORD_BOT_TOKEN=<Selence bot token>` 云函数改卡片用；不设则只改库、
-  卡片等下次点按钮刷新
+- 任务卡由专用机器人 TaskBoard 发出和改状态，它的 token 存在函数密钥
+  `BOARD_BOT_TOKEN`（Supabase → Edge Functions → Secrets）；Selence 自己的
+  token 不进云函数。agent 领取/提交后云函数立刻改卡面
 - Selence 应用的 Interactions Endpoint URL 指向该函数
 - 新任务：先往 `public.tasks` 插一行（task_id 前缀 `TASK-`），再用
   `scripts/discord.py card-img` 发卡，按钮才有状态可改
