@@ -359,6 +359,10 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     return Response.json({ ok: true, deleted: taskId });
   }
 
+  if (action === "heartbeat") {
+    await setAgentStatus(name, { last_seen: now });
+    return Response.json({ ok: true, agent: name });
+  }
   if (action === "bid") {
     const st = (await sb(`agent_status?agent_name=eq.${name}&select=*`, "GET"))[0];
     if (st?.cooldown_until && new Date(st.cooldown_until) > new Date()) {
