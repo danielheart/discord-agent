@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Discord bot helper. Token stays in Secure Vault; only a surrogate is used."""
+"""Discord bot helper. Auth: config.json bot_token (one-fill, same
+token as the gateway listener); vault surrogate only as fallback."""
 import json
 import sys
 import urllib.request
@@ -33,26 +34,68 @@ def _config_token():
     return ""
 
 
-def call(method, path, payload=None):
-    data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request(API + path, data=data, method=method)
+class DiscordError(Exception):
+    pass
+
+
+def _auth(req):
     tok = _config_token()
     if tok:
         req.add_header("Authorization", f"Bot {tok}")
     else:
-        add_surrogate_to_request(req, "custom.discord", allowed_hosts=["discord.com"])
+        add_surrogate_to_request(req, "custom.discord",
+                                 allowed_hosts=["discord.com"])
     req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
-    if data:
-        req.add_header("Content-Type", "application/json")
+
+
+def _open(req, timeout=30):
     try:
-        with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as resp:
+        with urllib.request.build_opener(NoRedirect()).open(
+                req, timeout=timeout) as resp:
             if resp.status == 204:
                 return {}
             return read_json_response(resp)
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")
-        print(json.dumps({"error": e.code, "body": body[:500]}, ensure_ascii=False))
-        sys.exit(1)
+        # Raise, do not sys.exit: poll_fallback imports call() and one
+        # channel's 403 must not kill the whole catch-up scan.
+        raise DiscordError(json.dumps(
+            {"error": e.code, "body": body[:500]}, ensure_ascii=False))
+
+
+def call(method, path, payload=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method)
+    _auth(req)
+    if data:
+        req.add_header("Content-Type", "application/json")
+    return _open(req)
+
+
+def multipart_post(channel, payload, files):
+    # One upload path for attach/card-img, same auth as call().
+    # (Previously both hardcoded the vault surrogate, so agents whose
+    # token lives only in config.json could not attach files at all.)
+    import mimetypes, os, uuid
+    boundary = "----discord-agent" + uuid.uuid4().hex
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; "
+            f'name="payload_json"\r\nContent-Type: application/json'
+            f"\r\n\r\n").encode() + json.dumps(payload).encode() + b"\r\n"
+    for i, f in enumerate(files):
+        mime = mimetypes.guess_type(f)[0] or "application/octet-stream"
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; "
+                 f'name="files[{i}]"; filename="{os.path.basename(f)}"'
+                 f"\r\nContent-Type: {mime}\r\n\r\n").encode()
+        with open(os.path.expanduser(f), "rb") as fh:
+            body += fh.read()
+        body += b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    req = urllib.request.Request(f"{API}/channels/{channel}/messages",
+                                 data=body, method="POST")
+    _auth(req)
+    req.add_header("Content-Type",
+                   f"multipart/form-data; boundary={boundary}")
+    return _open(req, timeout=60)
 
 
 def main():
@@ -131,46 +174,23 @@ def main():
         out = {"message_id": out["id"], "status": sys.argv[4]}
     elif cmd == "attach":
         # attach <channel> <reply-to-message-id|-> <text> <file...>
-        import mimetypes, os, uuid
+        import os
         channel, reply_to, text, files = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
         payload = {"content": text,
                    "attachments": [{"id": i, "filename": os.path.basename(f)}
                                    for i, f in enumerate(files)]}
         if reply_to != "-":
             payload["message_reference"] = {"message_id": reply_to}
-        boundary = "----selence" + uuid.uuid4().hex
-        body = b""
-        body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
-        body += json.dumps(payload).encode() + b"\r\n"
-        for i, f in enumerate(files):
-            mime = mimetypes.guess_type(f)[0] or "application/octet-stream"
-            body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"files[{i}]\"; filename=\"{os.path.basename(f)}\"\r\nContent-Type: {mime}\r\n\r\n".encode()
-            with open(os.path.expanduser(f), "rb") as fh:
-                body += fh.read()
-            body += b"\r\n"
-        body += f"--{boundary}--\r\n".encode()
-        sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
-        from dynamic_credentials import add_surrogate_to_request
-        req = urllib.request.Request(f"{API}/channels/{channel}/messages",
-                                     data=body, method="POST")
-        add_surrogate_to_request(req, "custom.discord", allowed_hosts=["discord.com"])
-        req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
-        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
-        try:
-            with urllib.request.build_opener(NoRedirect()).open(req, timeout=60) as resp:
-                out = read_json_response(resp)
-        except urllib.error.HTTPError as e:
-            print(json.dumps({"error": e.code, "body": e.read().decode("utf-8", "replace")[:500]}, ensure_ascii=False))
-            sys.exit(1)
-        out = {"message_id": out["id"],
-               "attachments": [a["filename"] for a in out.get("attachments", [])]}
-    elif cmd in ("card-img", "delete"):
-        import mimetypes, os, uuid
-        if cmd == "delete":
-            out = call("DELETE", f"/channels/{sys.argv[2]}/messages/{sys.argv[3]}")
-            print(json.dumps({"deleted": sys.argv[3]}))
-            return
+        message = multipart_post(channel, payload, files)
+        out = {"message_id": message["id"],
+               "attachments": [x["filename"] for x in message.get("attachments", [])]}
+    elif cmd == "delete":
+        call("DELETE", f"/channels/{sys.argv[2]}/messages/{sys.argv[3]}")
+        print(json.dumps({"deleted": sys.argv[3]}))
+        return
+    elif cmd == "card-img":
         # card-img <channel> <task-id> <title> <desc> <image...>
+        import os
         channel, task_id, title, desc, files = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
         payload = {
             "flags": 32768,
@@ -192,91 +212,8 @@ def main():
             "attachments": [{"id": i, "filename": os.path.basename(f)}
                             for i, f in enumerate(files)],
         }
-        boundary = "----selence" + uuid.uuid4().hex
-        body = b""
-        body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
-        body += json.dumps(payload).encode() + b"\r\n"
-        for i, f in enumerate(files):
-            mime = mimetypes.guess_type(f)[0] or "application/octet-stream"
-            body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"files[{i}]\"; filename=\"{os.path.basename(f)}\"\r\nContent-Type: {mime}\r\n\r\n".encode()
-            with open(os.path.expanduser(f), "rb") as fh:
-                body += fh.read()
-            body += b"\r\n"
-        body += f"--{boundary}--\r\n".encode()
-        sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
-        from dynamic_credentials import add_surrogate_to_request
-        req = urllib.request.Request(f"{API}/channels/{channel}/messages",
-                                     data=body, method="POST")
-        add_surrogate_to_request(req, "custom.discord", allowed_hosts=["discord.com"])
-        req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
-        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
-        try:
-            with urllib.request.build_opener(NoRedirect()).open(req, timeout=60) as resp:
-                out = read_json_response(resp)
-        except urllib.error.HTTPError as e:
-            print(json.dumps({"error": e.code, "body": e.read().decode("utf-8", "replace")[:500]}, ensure_ascii=False))
-            sys.exit(1)
-        out = {"message_id": out["id"],
-               "attachments": [a["filename"] for a in out.get("attachments", [])]}
-    elif cmd in ("card-img", "delete"):
-        import mimetypes, os, uuid
-        if cmd == "delete":
-            out = call("DELETE", f"/channels/{sys.argv[2]}/messages/{sys.argv[3]}")
-            print(json.dumps({"deleted": sys.argv[3]}))
-            return
-        # card-img <channel> <task-id> <title> <desc> <image...>
-        channel, task_id, title, desc, files = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
-        gallery_url = "https://discord.com"
-        embeds = [{
-            "title": f"📋 {task_id} · {title}",
-            "description": desc,
-            "color": 0xF5C542,
-            "url": gallery_url,
-            "image": {"url": f"attachment://{os.path.basename(files[0])}"},
-        }]
-        for f in files[1:]:
-            embeds.append({"url": gallery_url,
-                           "image": {"url": f"attachment://{os.path.basename(f)}"}})
-        embeds.append({"color": 0xF5C542, "fields": [
-            {"name": "状态", "value": "🟡 待领取", "inline": True},
-            {"name": "领取人", "value": "—", "inline": True},
-        ]})
-        payload = {
-            "embeds": embeds,
-            "components": [{
-                "type": 1,
-                "components": [
-                    {"type": 2, "style": 3, "label": "领取", "custom_id": f"claim:{task_id}"},
-                    {"type": 2, "style": 2, "label": "🕘 记录", "custom_id": f"history:{task_id}"},
-                ]},
-            ],
-            "attachments": [{"id": i, "filename": os.path.basename(f)}
-                            for i, f in enumerate(files)],
-        }
-        boundary = "----selence" + uuid.uuid4().hex
-        body = b""
-        body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n".encode()
-        body += json.dumps(payload).encode() + b"\r\n"
-        for i, f in enumerate(files):
-            mime = mimetypes.guess_type(f)[0] or "application/octet-stream"
-            body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"files[{i}]\"; filename=\"{os.path.basename(f)}\"\r\nContent-Type: {mime}\r\n\r\n".encode()
-            with open(os.path.expanduser(f), "rb") as fh:
-                body += fh.read()
-            body += b"\r\n"
-        body += f"--{boundary}--\r\n".encode()
-        from dynamic_credentials import add_surrogate_to_request
-        req = urllib.request.Request(f"{API}/channels/{channel}/messages",
-                                     data=body, method="POST")
-        add_surrogate_to_request(req, "custom.discord", allowed_hosts=["discord.com"])
-        req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
-        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
-        try:
-            with urllib.request.build_opener(NoRedirect()).open(req, timeout=60) as resp:
-                msg = read_json_response(resp)
-        except urllib.error.HTTPError as e:
-            print(json.dumps({"error": e.code, "body": e.read().decode("utf-8", "replace")[:500]}, ensure_ascii=False))
-            sys.exit(1)
-        out = {"message_id": msg["id"], "channel_id": channel}
+        message = multipart_post(channel, payload, files)
+        out = {"message_id": message["id"], "channel_id": channel}
     else:
         print("usage: discord.py me|avatar <image>|guilds|channels <guild>|messages <channel> [after]|send <channel> <text>|thread <channel> <name> <msg>|card <channel> <task-id> <title> <desc>|card-img <channel> <task-id> <title> <desc> <image...>|delete <channel> <message>|reactions <channel> <message> <emoji>|edit-status <channel> <message> <status> <assignee>|attach <channel> <reply-to|-> <text> <file...>")
         sys.exit(2)
@@ -284,4 +221,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except DiscordError as e:
+        print(str(e))
+        sys.exit(1)
