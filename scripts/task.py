@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import urllib.request
+import http.client
 import time
 import urllib.error
 
@@ -27,15 +28,15 @@ def agent_key():
 
 
 def call(payload):
-    req = urllib.request.Request(
-        ENDPOINT, data=json.dumps(payload).encode(), method="POST")
-    req.add_header("Content-Type", "application/json")
-    req.add_header("x-agent-key", agent_key())
     for attempt in range(3):
+        req = urllib.request.Request(
+            ENDPOINT, data=json.dumps(payload).encode(), method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("x-agent-key", agent_key())
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return json.loads(resp.read())
-        except (ConnectionError, urllib.error.URLError):
+        except (ConnectionError, urllib.error.URLError, http.client.HTTPException):
             if attempt == 2:
                 raise
             time.sleep(2)  # edge connection resets happen; actions are state-guarded
