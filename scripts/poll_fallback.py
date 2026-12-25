@@ -6,6 +6,7 @@ Run from the keepalive hook; cheap and idempotent via last-seen ids."""
 import json
 import os
 import sys
+import re
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,6 +42,16 @@ def main():
                 continue
             content = m.get("content", "")
             mentioned = any(u.get("id") == my_id for u in m.get("mentions", []))
+            # task card seen via poll: bid too, so a dead gateway
+            # does not lose the 15s bidding window
+            if author.get("id") == "1582797114306596987" and my_name != "Selence":
+                blob = json.dumps(m, ensure_ascii=False)
+                for tid in set(re.findall(r"TASK-[A-Z0-9][A-Z0-9-]*", blob)):
+                    try:
+                        from task import call as task_call
+                        task_call({"action": "bid", "task_id": tid})
+                    except Exception:
+                        pass
             is_update = (ch == CHANNELS[1] and author.get("id") == SELENCE_ID
                          and content.startswith("📢 更新通知"))
             if mentioned or is_update:
