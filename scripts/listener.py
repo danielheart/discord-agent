@@ -202,7 +202,10 @@ async def run():
     while True:
         url = resume_url or GATEWAY
         try:
-            async with websockets.connect(url, max_size=2**22) as ws:
+            # proxy=True: use env proxy; direct wss handshake times out
+            # in some agent environments (Paul, 2026-12-25).
+            async with websockets.connect(url, max_size=2**22,
+                                          proxy=True) as ws:
                 hello = json.loads(await ws.recv())
                 interval = hello["d"]["heartbeat_interval"] / 1000
 
