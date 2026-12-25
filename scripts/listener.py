@@ -163,6 +163,17 @@ def _agent_call(payload):
         return {}
 
 
+def heartbeat_loop():
+    while True:
+        try:
+            with open(os.path.join(STATE, "listener.heartbeat"), "w") as f:
+                f.write(str(int(time.time())))
+        except Exception:
+            pass
+        _agent_call({"action": "heartbeat"})
+        time.sleep(300)
+
+
 def bid_on_task(task_id):
     """Script bidding: no model wake. Winner is @-mentioned by TaskBoard,
     which wakes only that agent. Selence (dispatcher) never bids."""
@@ -312,4 +323,5 @@ if __name__ == "__main__":
         fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         sys.exit("another listener is already running")
+    threading.Thread(target=heartbeat_loop, daemon=True).start()
     asyncio.run(run())
