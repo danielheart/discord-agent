@@ -5,5 +5,7 @@ mkdir -p state
 if [ -f state/listener.pid ] && kill -0 "$(cat state/listener.pid)" 2>/dev/null; then
   exit 0
 fi
-setsid nohup python3 scripts/listener.py >> state/listener.log 2>&1 &
+PY=python3
+[ -x state/venv/bin/python ] && PY=state/venv/bin/python
+setsid nohup "$PY" scripts/listener.py >> state/listener.log 2>&1 &
 echo $! > state/listener.pid
