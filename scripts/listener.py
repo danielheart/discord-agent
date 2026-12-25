@@ -4,7 +4,9 @@
 Token source: env DISCORD_BOT_TOKEN, else config.json "bot_token"
 (gitignored, chmod 600). Gateway identify needs the raw token in the
 payload, so a vault surrogate cannot be used here.
-Relevant events append to state/pending.jsonl for the agent's hook/duty loop.
+Only messages that @ this bot, DMs, and task cards are handled; owner
+messages mentioning someone else (or nobody) are ignored, so one @ does
+not make every bot reply. Events append to state/pending.jsonl.
 Requires: pip install websockets
 """
 import asyncio
@@ -161,18 +163,18 @@ async def run():
                         # Wake for: task cards, mentions, DMs, owner's messages
                         # (normal conversation, not only tasks). Other bots'
                         # chatter without a mention does not wake (loop guard).
-                        if task or mentioned or is_dm or from_owner:
+                        if task or mentioned or is_dm:
                             # Telegram-style: simple chat gets an instant
                             # script reply; complex gets a status ack and
-                            # wakes the agent via pending.
+                            # wakes the agent via pending. Owner messages
+                            # that @ someone else never reach here.
                             if not task:
                                 quick = fast_reply(content)
                                 if quick:
                                     rest_send(tok, d.get("channel_id"), quick, d.get("id"))
                                     continue
-                                if mentioned or is_dm or from_owner:
-                                    rest_send(tok, d.get("channel_id"),
-                                              "收到哥哥，我想想🍑", d.get("id"))
+                                rest_send(tok, d.get("channel_id"),
+                                          "收到哥哥，我想想🍑", d.get("id"))
                             record({"ts": int(time.time()),
                                     "channel_id": d.get("channel_id"),
                                     "message_id": d.get("id"),
