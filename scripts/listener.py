@@ -260,12 +260,14 @@ async def run():
                         # Wake for: task cards, @self, DMs. Owner @others
                         # and unmentioned bot chatter never wake.
                         # Update trigger (owner rule): in the update-notice
-                        # channel AND message starts with "📢 更新通知".
+                        # channel AND from Selence AND message starts with
+                        # "📢 更新通知". All three required.
                         # Anything else there (reports, chat, @mentions)
                         # never triggers an upgrade; fast reply still
                         # works in every channel.
                         is_update = bool(UPDATE_CHANNEL_ID) and \
                             d.get("channel_id") == UPDATE_CHANNEL_ID and \
+                            author.get("id") == "1585938462195060796" and \
                             (content.startswith("📢 更新通知") or
                              content.startswith(":loudspeaker: 更新通知")) and \
                             not mentioned and not is_dm
