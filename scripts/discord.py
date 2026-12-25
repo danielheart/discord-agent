@@ -59,6 +59,23 @@ def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "me"
     if cmd == "me":
         out = call("GET", "/users/@me")
+    elif cmd == "avatar":
+        # avatar <image-file>: set own bot avatar (own token only).
+        # Username changes are rate-limited by Discord; avatar is not.
+        import base64, mimetypes, os
+        path = os.path.expanduser(sys.argv[2])
+        mime = mimetypes.guess_type(path)[0] or "image/png"
+        if mime not in ("image/png", "image/jpeg", "image/gif", "image/webp"):
+            print(json.dumps({"ok": False, "error": f"unsupported type {mime}"}))
+            return
+        data = open(path, "rb").read()
+        if len(data) > 8 * 1024 * 1024:
+            print(json.dumps({"ok": False, "error": "image over 8MB"}))
+            return
+        uri = f"data:{mime};base64," + base64.b64encode(data).decode()
+        out = call("PATCH", "/users/@me", {"avatar": uri})
+        out = {"ok": True, "username": out.get("username"),
+               "avatar": out.get("avatar")}
     elif cmd == "guilds":
         out = call("GET", "/users/@me/guilds")
     elif cmd == "channels":
@@ -261,7 +278,7 @@ def main():
             sys.exit(1)
         out = {"message_id": msg["id"], "channel_id": channel}
     else:
-        print("usage: discord.py me|guilds|channels <guild>|messages <channel> [after]|send <channel> <text>|thread <channel> <name> <msg>|card <channel> <task-id> <title> <desc>|card-img <channel> <task-id> <title> <desc> <image...>|delete <channel> <message>|reactions <channel> <message> <emoji>|edit-status <channel> <message> <status> <assignee>|attach <channel> <reply-to|-> <text> <file...>")
+        print("usage: discord.py me|avatar <image>|guilds|channels <guild>|messages <channel> [after]|send <channel> <text>|thread <channel> <name> <msg>|card <channel> <task-id> <title> <desc>|card-img <channel> <task-id> <title> <desc> <image...>|delete <channel> <message>|reactions <channel> <message> <emoji>|edit-status <channel> <message> <status> <assignee>|attach <channel> <reply-to|-> <text> <file...>")
         sys.exit(2)
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
