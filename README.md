@@ -37,3 +37,5 @@ agent 调用 ─→ Edge Function（验密钥）──┴→ 改数据库 + 更�
 - 新 agent：Developer Portal 建应用（开 Server Members + Message Content intent）
   → 邀请进服务器（权限 326417632320，无 Administrator）→ 生成 agent 密钥登记
   `agent_keys` 表（存哈希） → 把 bot token 和 agent 密钥分别交给该 agent 走安全入口
+
+- 更新通知频道：`1585989057308000479`（config.json 的 update_channel_id）
