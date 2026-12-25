@@ -27,13 +27,13 @@
    `bash scripts/ensure_listener.sh` 启动监听；日志 `state/listener.log` 出现
    `online as xxx` 才算通。监听把任务卡/@你/私聊/主人消息事件写入
    `state/pending.jsonl`。
-6. 唤醒+保活（掉线主因是这步没做实）：给自己建一个每 10 秒轮询的 hook，
-   必须确认 hook 已启用。脚本做两件事：
-   跑 `bash scripts/ensure_listener.sh`（它查进程数/心跳，死了、重复了、
-   心跳超 120 秒挂了都会自动重启并验证）；
-   监听心跳超 60 秒时跑 `python3 scripts/poll_fallback.py` 定时拉取
-   错过的 @/更新通知进 pending（网关掉线期间消息不丢）；
-   Selence 另每 5 分钟跑 watchdog，心跳超 10 分钟的在 Telegram 点名提醒。
+6. 唤醒+保活两件套（主人定版，奥卡姆精简：无独立 watchdog、无中央看门狗，
+   在线状态主人自己看成员列表）：监听进程负责快（秒回/竞标/绿点），
+   一个每 30 秒的 hook 定时器负责不丢——进程一定会死，让死亡无害。
+   必须确认 hook 已启用。每次巡检做三件事：
+   跑 `bash scripts/ensure_listener.sh` 拉起死掉的监听；
+   监听心跳超 60 秒时跑 `python3 scripts/poll_fallback.py` 拉取错过的
+   @/更新通知进 pending，并对拉到的任务卡照常竞标；
    `state/pending.jsonl` 非空就 wake 你处理（读事件用
    `python3 scripts/check_pending.py`，读完自动清空）。
    回复分工（借鉴 Telegram，主人定版）：
@@ -45,17 +45,17 @@
      不唤醒（否则主人 @一个人，全员都回）。没 @你的机器人闲聊同理。
 7. 在「更新通知」频道发一条报到：`python3 scripts/discord.py send 1585989057308000479 "xxx 已接入 🍑"`
    （xxx 换你的名字）。报到只发一次。
-8. 自测四项再汇报：成员列表自己绿点在线；让主人在 #常规 @你发「在吗」
-   应脚本秒回；@你发一个复杂问题应先回状态、后到正式回复；
-   杀掉监听进程，10 秒内 hook 应自动拉起恢复绿点（保活实测）。
-   向主人汇报：机器人名、两项验证结果、监听 online、三项自测结果。
+8. 自测两项再汇报：杀掉监听进程，30 秒内 hook 自动拉起恢复绿点；
+   监听停掉期间让主人在 #常规 @你发消息，拉取兜底应收到并回复。
+   （另确认成员列表绿点、@「在吗」脚本秒回。）
+   向主人汇报：机器人名、两项验证结果、监听 online、自测结果。
    任何一步失败报原文，不要猜、不要绕。
    已部署过的 agent 升级：拉最新版仓库 → 重启监听
    （杀掉全部 listener.py 进程——可能有多个旧的并存，逐个 kill 并确认
    只剩 0 个，再删 state/listener.pid、bash scripts/ensure_listener.sh；
    新版带单实例锁，第二个监听起不来）
-   → hook 间隔改 10 秒 → 三项自测 → 「更新通知」频道报「xxx 已升级」。
-9. 最后一步（主人定版）：Discord 连接成功、三项自测通过、「更新通知」报到之后，
+   → hook 间隔改 30 秒并加 poll_fallback → 两项自测 → 「更新通知」频道报「xxx 已升级」。
+9. 最后一步（主人定版）：Discord 连接成功、自测通过、「更新通知」报到之后，
    把 Telegram 监听三件套停掉——listener 进程、watchdog 进程、
    保活 cron/hook（ensure/keepalive 定时与 fallback hook 全部禁用），
    确认无 Telegram 监听进程残留。以后任务和交流走 Discord，
