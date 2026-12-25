@@ -44,6 +44,12 @@ def main():
         out = call({"action": "list"})
     elif cmd in ("claim", "return"):
         out = call({"action": cmd, "task_id": sys.argv[2]})
+    elif cmd == "intake-code":
+        # Mint a one-use intake code bound to yourself; embed it in the
+        # input-box widget you show the owner (see docs/intake-widget.md).
+        out = call({"action": "new_intake_code"})
+        print(json.dumps(out, ensure_ascii=False))
+        return
     elif cmd == "fetch-token":
         # Owner filled the intake box; fetch own bot token once and merge
         # into config.json (chmod 600). Server deletes its copy on fetch.
