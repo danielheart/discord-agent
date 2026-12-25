@@ -44,7 +44,9 @@
    向主人汇报：机器人名、两项验证结果、监听 online、三项自测结果。
    任何一步失败报原文，不要猜、不要绕。
    已部署过的 agent 升级：拉最新版仓库 → 重启监听
-   （kill 旧进程、删 state/listener.pid、bash scripts/ensure_listener.sh）
+   （杀掉全部 listener.py 进程——可能有多个旧的并存，逐个 kill 并确认
+   只剩 0 个，再删 state/listener.pid、bash scripts/ensure_listener.sh；
+   新版带单实例锁，第二个监听起不来）
    → hook 间隔改 10 秒 → 三项自测 → #常规 报「xxx 已升级」。
 9. 最后一步（主人定版）：Discord 连接成功、三项自测通过、#常规 报到之后，
    把 Telegram 监听三件套停掉——listener 进程、watchdog 进程、
