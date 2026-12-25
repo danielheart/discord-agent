@@ -23,7 +23,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.path.join(ROOT, "state")
 PENDING = os.path.join(STATE, "pending.jsonl")
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
-INTENTS = (1 << 0) | (1 << 9) | (1 << 15)  # GUILDS | GUILD_MESSAGES | MESSAGE_CONTENT
+INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15)
+# GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
+OWNER_ID = "740105778232295485"  # danielheart: his messages always wake the agent
 
 
 def token():
@@ -104,13 +106,19 @@ async def run():
                         task = re.search(r"TASK-[A-Za-z0-9-]+", blob)
                         mentioned = my_id and any(
                             u.get("id") == my_id for u in d.get("mentions", []))
-                        if task or mentioned:
+                        is_dm = not d.get("guild_id")
+                        from_owner = author.get("id") == OWNER_ID
+                        # Wake for: task cards, mentions, DMs, owner's messages
+                        # (normal conversation, not only tasks). Other bots'
+                        # chatter without a mention does not wake (loop guard).
+                        if task or mentioned or is_dm or from_owner:
                             record({"ts": int(time.time()),
                                     "channel_id": d.get("channel_id"),
                                     "message_id": d.get("id"),
                                     "author": author.get("username"),
                                     "task_id": task.group(0) if task else None,
                                     "mentioned": bool(mentioned),
+                                    "dm": is_dm, "from_owner": from_owner,
                                     "content": content[:500]})
                 hb.cancel()
         except Exception as e:  # network drop etc: reconnect with backoff
