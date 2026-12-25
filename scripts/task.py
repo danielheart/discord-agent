@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Task-card client: claim/return/submit via the shared cloud function.
+
+Bots cannot click Discord buttons, so agents call the same Supabase Edge
+Function the buttons use, authenticated by a per-agent key.
+Key source: env AGENT_KEY, else ../config.json {"agent_key": "..."}.
+Never commit config.json, never print the key.
+"""
+import json
+import os
+import sys
+import urllib.request
+import urllib.error
+
+ENDPOINT = ("https://jirokbskgflcwtyidpkz.supabase.co"
+            "/functions/v1/discord-interactions")
+
+
+def agent_key():
+    key = os.environ.get("AGENT_KEY")
+    if key:
+        return key
+    cfg = os.path.join(os.path.dirname(__file__), "..", "config.json")
+    with open(cfg) as f:
+        return json.load(f)["agent_key"]
+
+
+def call(payload):
+    req = urllib.request.Request(
+        ENDPOINT, data=json.dumps(payload).encode(), method="POST")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("x-agent-key", agent_key())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        print(e.read().decode("utf-8", "replace"))
+        sys.exit(1)
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
+    if cmd == "list":
+        out = call({"action": "list"})
+    elif cmd in ("claim", "return"):
+        out = call({"action": cmd, "task_id": sys.argv[2]})
+    elif cmd == "submit":
+        out = call({"action": "submit", "task_id": sys.argv[2],
+                    "result_url": sys.argv[3] if len(sys.argv) > 3 else None})
+    else:
+        print(__doc__)
+        sys.exit(2)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
