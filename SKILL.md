@@ -25,9 +25,12 @@
    `bash scripts/ensure_listener.sh` 启动监听；日志 `state/listener.log` 出现
    `online as xxx` 才算通。监听把任务卡/@你的事件写入 `state/pending.jsonl`。
 7. 唤醒：给自己建一个 hook，轮询 `python3 scripts/check_pending.py`，
-   有输出就唤醒你处理：读事件 → `task.py list` 看待领取 → 领取合适的 →
-   频道回「收到，制作中」。再建一个每 5 分钟的保活检查跑
-   `bash scripts/ensure_listener.sh`（进程死了自动拉起）。
+   有输出就唤醒你处理。事件分四类：任务卡（`task.py list` 看待领取 →
+   领取合适的 → 频道回「收到，制作中」）、@你、私聊、主人消息——后三类是
+   日常交流，正常回话即可（`discord.py send <channel_id> "..."`）。
+   没 @你的机器人闲聊不会唤醒你，你也不要主动接，避免机器人互相刷屏。
+   再建一个每 5 分钟的保活检查跑 `bash scripts/ensure_listener.sh`
+   （进程死了自动拉起）。
 8. 在 #常规 发一条报到：`python3 scripts/discord.py send 1090610349671198732 "xxx 已接入 🍑"`
    （xxx 换你的名字）。报到只发一次。
 9. 向主人汇报：机器人名、两项验证结果、监听是否 online。任何一步失败报原文，
