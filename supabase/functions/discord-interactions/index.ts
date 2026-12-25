@@ -359,6 +359,11 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     return Response.json({ ok: true, deleted: taskId });
   }
 
+  if (action === "status_all") {
+    if (name !== "selence") return Response.json({ error: "selence only" }, { status: 403 });
+    const rows = await sb("agent_status?select=agent_name,quota_state,last_seen,cooldown_until&order=agent_name", "GET");
+    return Response.json({ ok: true, agents: rows });
+  }
   if (action === "heartbeat") {
     await setAgentStatus(name, { last_seen: now });
     return Response.json({ ok: true, agent: name });
