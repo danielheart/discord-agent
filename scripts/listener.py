@@ -19,6 +19,7 @@ import json
 import os
 import random
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -30,6 +31,8 @@ except ImportError:
     sys.exit("pip install websockets first")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import dedupe  # noqa: E402  shared cursor/handled marks (items 1+2)
 STATE = os.path.join(ROOT, "state")
 PENDING = os.path.join(STATE, "pending.jsonl")
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
@@ -214,9 +217,11 @@ def heartbeat_loop():
         time.sleep(20)
 
 
-def bid_on_task(task_id):
+def bid_on_task(task_id, message_id=None):
     """Script bidding: no model wake. Winner is @-mentioned by TaskBoard,
     which wakes only that agent. Selence (dispatcher) never bids."""
+    if message_id and not dedupe.claim(f"bid:{message_id}"):
+        return  # poll_fallback already bid on this card message
     out = _agent_call({"action": "bid", "task_id": task_id})
     print(f"bid {task_id}: {out}", flush=True)
     if out.get("ok"):
@@ -227,10 +232,38 @@ def bid_on_task(task_id):
         threading.Thread(target=_assign, daemon=True).start()
 
 def record(event):
-    os.makedirs(STATE, exist_ok=True)
-    with open(PENDING, "a") as f:
-        f.write(json.dumps(event, ensure_ascii=False) + "\n")
-    print("pending:", event.get("task_id") or event.get("content", "")[:60], flush=True)
+    """Queue for the agent, once per message_id (item 2): gateway
+    replays and catch-up polls of an already-queued message drop."""
+    if dedupe.enqueue(event):
+        print("pending:", event.get("task_id")
+              or event.get("content", "")[:60], flush=True)
+        return True
+    print("duplicate skipped:", event.get("message_id"), flush=True)
+    return False
+
+
+def mark_seen(d):
+    """Keep the catch-up cursor current for poll channels while we
+    are alive, so waking up later only rescans the actual gap."""
+    if d.get("channel_id") in dedupe.POLL_CHANNELS:
+        dedupe.mark_cursor(d["channel_id"], d.get("id"))
+
+
+def catch_up():
+    """Item 1: on fresh READY (VM/listener restart, invalid session)
+    REST-poll everything missed while down. RESUMED needs none --
+    the gateway replays. Dedupe makes overlap harmless."""
+    def _run():
+        try:
+            out = subprocess.run(
+                [sys.executable,
+                 os.path.join(ROOT, "scripts", "poll_fallback.py")],
+                capture_output=True, text=True, timeout=120)
+            print("catch-up:", (out.stdout or out.stderr).strip()[:200],
+                  flush=True)
+        except Exception as e:
+            print(f"catch-up failed: {e}", flush=True)
+    threading.Thread(target=_run, daemon=True).start()
 
 
 async def run():
@@ -293,12 +326,14 @@ async def run():
                         resume_url = d.get("resume_gateway_url")
                         backoff = 2
                         print(f"online as {d['user']['username']}", flush=True)
+                        catch_up()
                     elif t == "RESUMED":
                         print("resumed", flush=True)
                     elif t == "MESSAGE_CREATE":
                         author = d.get("author", {})
                         if author.get("id") == my_id:
                             stop_typing(d.get("channel_id"))
+                            mark_seen(d)
                             continue
                         content = d.get("content", "")
                         texts = [i.get("content", "") for c in d.get("components", [])
@@ -329,13 +364,19 @@ async def run():
                             if my_name and my_name != "Selence":
                                 threading.Thread(
                                     target=bid_on_task,
-                                    args=(task.group(0),), daemon=True).start()
+                                    args=(task.group(0), d.get("id")),
+                                    daemon=True).start()
+                            mark_seen(d)
                             continue
                         if task or mentioned or is_dm or is_update:
                             is_bot = bool(author.get("bot"))
                             # Pure confirmations never get a reply, even
                             # when they @ us (confirmation-loop guard).
                             if not task and is_confirm(content):
+                                # Claim it so a later catch-up poll does
+                                # not resurrect a skipped confirmation.
+                                dedupe.claim(d.get("id"))
+                                mark_seen(d)
                                 continue
                             if not task and not is_bot and not is_update:
                                 # Humans: simple chat script fast-reply;
@@ -345,8 +386,13 @@ async def run():
                                 reply_to = d.get("id") if is_dm else None
                                 quick = fast_reply(content)
                                 if quick:
-                                    rest_send(tok, d.get("channel_id"),
-                                              quick, reply_to)
+                                    # Claim first: if a catch-up poll
+                                    # already queued this message for
+                                    # the agent, do not also fast-reply.
+                                    if dedupe.claim(d.get("id")):
+                                        rest_send(tok, d.get("channel_id"),
+                                                  quick, reply_to)
+                                    mark_seen(d)
                                     continue
                                 start_typing(tok, d.get("channel_id"))
                             # Bots @self / task / update: no ack message
@@ -354,7 +400,8 @@ async def run():
                             # typing while the agent works.
                             if is_bot or task or is_update:
                                 start_typing(tok, d.get("channel_id"))
-                            record({"ts": int(time.time()),
+                            if not record({
+                                    "ts": int(time.time()),
                                     "channel_id": d.get("channel_id"),
                                     "message_id": d.get("id"),
                                     "author": author.get("username"),
@@ -364,7 +411,9 @@ async def run():
                                     "dm": is_dm, "from_owner": from_owner,
                                     "update": is_update,
                                     "media_paths": download_attachments(d),
-                                    "content": content[:500]})
+                                    "content": content[:500]}):
+                                stop_typing(d.get("channel_id"))
+                        mark_seen(d)
                 hb.cancel()
         except Exception as e:  # network drop etc: reconnect with backoff
             print(f"{time.strftime('%H:%M:%S')} gateway error: {e}; retry in {backoff}s", flush=True)
