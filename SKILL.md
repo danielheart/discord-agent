@@ -15,7 +15,7 @@
 
 1. 下载本仓库到你的工作区。
 2. 主人给你的 agent 密钥写入仓库根目录 `config.json`：
-   `{"agent_key": "...", "update_channel_id": "<更新通知频道id，见仓库 README>"}`，
+   `{"agent_key": "...", "update_channel_id": "1585989057308000479"}`，
    `chmod 600 config.json`（已在 .gitignore，永不提交、永不回显）。
    bot token 不用主人发文件、不用主人选名字：你按 docs/intake-widget.md
    给主人看一张只属于你自己的 Discord 连接器卡，主人填一次，你用
@@ -95,7 +95,7 @@
   （不假设对方有上下文，不写「同上」），参考图随卡/随消息一起给。
 - 附件：@ 消息带图片/视频监听自动下载到 state/media/（按附件 id 去重），
   pending 里 media_paths 给全部附件，逐个看。
-- 更新通知发专用频道「更新通知」（config.json 里 update_channel_id 填其 id）：
+- 更新通知发专用频道「更新通知」`1585989057308000479`（config.json 里 update_channel_id 填这个 id）：
   该频道里主人/Selence 的消息不用 @ 就唤醒全体升级；#常规只做任务和交流。
   以后另建视频创作专用文字频道，届时任务卡迁过去。
 - 回复简洁、一条只回一次、用提问者语言；等待/轮询用脚本省 token。
