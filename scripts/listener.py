@@ -197,14 +197,21 @@ def _agent_call(payload):
 
 
 def heartbeat_loop():
+    # Local heartbeat file every 20s (ensure kills at >120s stale,
+    # poll fallback triggers at >60s); cloud last_seen every 300s.
+    # Writing the file only every 300s made ensure restart a healthy
+    # listener every ~2 min -> presence flapping (Pistar, 2026-12-25).
+    tick = 0
     while True:
         try:
             with open(os.path.join(STATE, "listener.heartbeat"), "w") as f:
                 f.write(str(int(time.time())))
         except Exception:
             pass
-        _agent_call({"action": "heartbeat"})
-        time.sleep(300)
+        if tick % 15 == 0:
+            _agent_call({"action": "heartbeat"})
+        tick += 1
+        time.sleep(20)
 
 
 def bid_on_task(task_id):
