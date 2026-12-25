@@ -242,12 +242,14 @@ async def run():
     while True:
         url = resume_url or GATEWAY
         try:
-            # Direct by default; some environments need the env proxy
-            # (Paul: direct handshake timed out) -> set
-            # "gateway_proxy": true in config.json there. Forcing proxy
-            # everywhere made stable direct links flap offline.
+            # Muse VMs have no direct egress: all traffic leaves via
+            # the env proxy (https_proxy=hatch-egress-proxy). urllib
+            # REST calls pick it up automatically; websockets does not,
+            # so proxy=True is required. Direct wss hits the intercept
+            # and fails SSL/timeout. Opt out only with
+            # "gateway_proxy": false in config.json.
             cfg = json.load(open(os.path.join(ROOT, "config.json")))
-            proxy = True if cfg.get("gateway_proxy") else None
+            proxy = None if cfg.get("gateway_proxy") is False else True
             async with websockets.connect(url, max_size=2**22,
                                           proxy=proxy,
                                           ping_interval=20,
