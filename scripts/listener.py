@@ -259,12 +259,15 @@ async def run():
                         from_owner = author.get("id") == OWNER_ID
                         # Wake for: task cards, @self, DMs. Owner @others
                         # and unmentioned bot chatter never wake.
-                        # Update-channel wake only for unmentioned notices;
-                        # @mentions/DMs get fast reply in EVERY channel,
-                        # including the update channel.
+                        # Update trigger (owner rule): in the update-notice
+                        # channel AND message starts with "📢 更新通知".
+                        # Anything else there (reports, chat, @mentions)
+                        # never triggers an upgrade; fast reply still
+                        # works in every channel.
                         is_update = bool(UPDATE_CHANNEL_ID) and \
                             d.get("channel_id") == UPDATE_CHANNEL_ID and \
-                            (from_owner or author.get("username") == "Selence") and \
+                            (content.startswith("📢 更新通知") or
+                             content.startswith(":loudspeaker: 更新通知")) and \
                             not mentioned and not is_dm
                         # Task card in bidding: script bids, model sleeps.
                         # Only the winner gets @-mentioned and wakes.
