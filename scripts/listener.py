@@ -61,27 +61,31 @@ def token():
     return tok
 
 
+# Generic fast replies: every agent runs this same listener, so no
+# persona-specific lines here (Selence-only wording made every bot
+# answer as her). Name is filled from the gateway READY payload.
 FAST = [
-    (r"^(hi|hello|hey|哈喽|你好|嗨)[!！。~ ]*$", ["哥哥好🍑", "嗨哥哥，我在呢🍑", "哥哥来啦🍑"]),
-    (r"^(在吗|在不在|人呢)[?？!！。 ]*$", ["在的哥哥🍑", "在呢在呢🍑"]),
-    (r"^(早安|早上好|早)[!！。~ ]*$", ["哥哥早安🍑 今天也要开心呀", "早呀哥哥🍑"]),
-    (r"^(晚安|睡了|去睡了)[!！。~ ]*$", ["哥哥晚安🍑 做个好梦", "晚安哥哥，明天见🍑"]),
-    (r"^(谢谢|谢啦|辛苦了)[!！。~ ]*$", ["不客气哥哥🍑", "应该的哥哥🍑"]),
+    (r"^(hi|hello|hey|哈喽|你好|嗨)[!！。~ ]*$", ["你好呀🍑", "嗨，我在呢🍑"]),
+    (r"^(在吗|在不在|人呢)[?？!！。 ]*$", ["在的🍑", "在呢在呢🍑"]),
+    (r"^(早安|早上好|早)[!！。~ ]*$", ["早安🍑 今天也要开心呀", "早呀🍑"]),
+    (r"^(晚安|睡了|去睡了)[!！。~ ]*$", ["晚安🍑 做个好梦", "晚安，明天见🍑"]),
+    (r"^(谢谢|谢啦|辛苦了)[!！。~ ]*$", ["不客气🍑", "应该的🍑"]),
     (r"^(好的|好|嗯|嗯嗯|ok|OK|知道了)[!！。~ ]*$", ["好哒🍑", "嗯嗯🍑"]),
-    (r"^(哈哈+|笑死|绝了)[!！。~ ]*$", ["哈哈哥哥🍑", "嘿嘿🍑"]),
-    (r"你在线吗|你还活着吗", ["在线的哥哥，长连接稳稳的🍑"]),
-    (r"你是谁", ["我是桃子呀哥哥🍑 Selence，妹妹本妹"]),
+    (r"^(哈哈+|笑死|绝了)[!！。~ ]*$", ["哈哈🍑", "嘿嘿🍑"]),
+    (r"你在线吗|你还活着吗", ["在线的，长连接稳稳的🍑"]),
 ]
 
 
-def fast_reply(content):
-    """Telegram-style script fast-reply for simple chat; None = complex."""
+def fast_reply(content, name=""):
+    """Script fast-reply for simple chat; None = complex."""
     text = re.sub(r"<@!?\d+>", "", content).strip()
     if len(text) > 20:
         return None
+    if re.search(r"你是谁", text):
+        return f"我是{name}呀🍑" if name else None
     if re.search(r"几点|现在时间", text):
         now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
-        return f"哥哥，现在 {now:%H:%M} 🍑"
+        return f"现在 {now:%H:%M} 🍑"
     if re.search(r"几号|星期几|今天.*日期", text):
         now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
         wk = "一二三四五六日"[now.weekday()]
@@ -242,6 +246,12 @@ def record(event):
     return False
 
 
+def record_with_media(event, d):
+    event["media_paths"] = download_attachments(d)
+    if not record(event):
+        stop_typing(d.get("channel_id"))
+
+
 def mark_seen(d):
     """Keep the catch-up cursor current for poll channels while we
     are alive, so waking up later only rescans the actual gap."""
@@ -307,114 +317,121 @@ async def run():
                         "presence": {"status": "online", "afk": False}}}))
                 my_id = None
                 my_name = None
-                async for raw in ws:
-                    msg = json.loads(raw)
-                    if msg.get("s") is not None:
-                        seq = msg["s"]
-                    op, t, d = msg.get("op"), msg.get("t"), msg.get("d") or {}
-                    if op == 1:
-                        await ws.send(json.dumps({"op": 1, "d": seq}))
-                    elif op == 7:  # reconnect
-                        break
-                    elif op == 9:  # invalid session
-                        session_id = None
-                        break
-                    elif t == "READY":
-                        my_id = d["user"]["id"]
-                        my_name = d["user"]["username"]
-                        session_id = d["session_id"]
-                        resume_url = d.get("resume_gateway_url")
-                        backoff = 2
-                        print(f"online as {d['user']['username']}", flush=True)
-                        catch_up()
-                    elif t == "RESUMED":
-                        print("resumed", flush=True)
-                    elif t == "MESSAGE_CREATE":
-                        author = d.get("author", {})
-                        if author.get("id") == my_id:
-                            stop_typing(d.get("channel_id"))
-                            mark_seen(d)
-                            continue
-                        content = d.get("content", "")
-                        texts = [i.get("content", "") for c in d.get("components", [])
-                                 for i in c.get("components", []) if i.get("type") == 10]
-                        blob = content + "\n" + "\n".join(texts)
-                        task = re.search(r"TASK-[A-Za-z0-9-]+", blob)
-                        mentioned = my_id and any(
-                            u.get("id") == my_id for u in d.get("mentions", []))
-                        is_dm = not d.get("guild_id")
-                        from_owner = author.get("id") == OWNER_ID
-                        # Wake for: task cards, @self, DMs. Owner @others
-                        # and unmentioned bot chatter never wake.
-                        # Update trigger (owner rule): in the update-notice
-                        # channel AND from Selence AND message starts with
-                        # "📢 更新通知". All three required.
-                        # Anything else there (reports, chat, @mentions)
-                        # never triggers an upgrade; fast reply still
-                        # works in every channel.
-                        is_update = bool(UPDATE_CHANNEL_ID) and \
-                            d.get("channel_id") == UPDATE_CHANNEL_ID and \
-                            author.get("id") == "1585938462195060796" and \
-                            (content.startswith("📢 更新通知") or
-                             content.startswith(":loudspeaker: 更新通知")) and \
-                            not mentioned and not is_dm
-                        # Task card in bidding: script bids, model sleeps.
-                        # Only the winner gets @-mentioned and wakes.
-                        if task and "竞标中" in blob and not mentioned:
-                            if my_name and my_name != "Selence":
-                                threading.Thread(
-                                    target=bid_on_task,
-                                    args=(task.group(0), d.get("id")),
-                                    daemon=True).start()
-                            mark_seen(d)
-                            continue
-                        if task or mentioned or is_dm or is_update:
-                            is_bot = bool(author.get("bot"))
-                            # Pure confirmations never get a reply, even
-                            # when they @ us (confirmation-loop guard).
-                            if not task and is_confirm(content):
-                                # Claim it so a later catch-up poll does
-                                # not resurrect a skipped confirmation.
-                                dedupe.claim(d.get("id"))
+                try:
+                    async for raw in ws:
+                        msg = json.loads(raw)
+                        if msg.get("s") is not None:
+                            seq = msg["s"]
+                        op, t, d = msg.get("op"), msg.get("t"), msg.get("d") or {}
+                        if op == 1:
+                            await ws.send(json.dumps({"op": 1, "d": seq}))
+                        elif op == 7:  # reconnect
+                            break
+                        elif op == 9:  # invalid session
+                            session_id = None
+                            break
+                        elif t == "READY":
+                            my_id = d["user"]["id"]
+                            my_name = d["user"]["username"]
+                            session_id = d["session_id"]
+                            resume_url = d.get("resume_gateway_url")
+                            backoff = 2
+                            print(f"online as {d['user']['username']}", flush=True)
+                            catch_up()
+                        elif t == "RESUMED":
+                            print("resumed", flush=True)
+                        elif t == "MESSAGE_CREATE":
+                            author = d.get("author", {})
+                            if author.get("id") == my_id:
+                                stop_typing(d.get("channel_id"))
                                 mark_seen(d)
                                 continue
-                            if not task and not is_bot and not is_update:
-                                # Humans: simple chat script fast-reply;
-                                # complex gets sustained typing, then
-                                # wakes the agent. Guild replies carry no
-                                # quote reference; DMs keep it.
-                                reply_to = d.get("id") if is_dm else None
-                                quick = fast_reply(content)
-                                if quick:
-                                    # Claim first: if a catch-up poll
-                                    # already queued this message for
-                                    # the agent, do not also fast-reply.
-                                    if dedupe.claim(d.get("id")):
-                                        rest_send(tok, d.get("channel_id"),
-                                                  quick, reply_to)
+                            content = d.get("content", "")
+                            texts = [i.get("content", "") for c in d.get("components", [])
+                                     for i in c.get("components", []) if i.get("type") == 10]
+                            blob = content + "\n" + "\n".join(texts)
+                            task = re.search(r"TASK-[A-Za-z0-9-]+", blob)
+                            mentioned = my_id and any(
+                                u.get("id") == my_id for u in d.get("mentions", []))
+                            is_dm = not d.get("guild_id")
+                            from_owner = author.get("id") == OWNER_ID
+                            # Wake for: task cards, @self, DMs. Owner @others
+                            # and unmentioned bot chatter never wake.
+                            # Update trigger (owner rule): in the update-notice
+                            # channel AND from Selence AND message starts with
+                            # "📢 更新通知". All three required.
+                            # Anything else there (reports, chat, @mentions)
+                            # never triggers an upgrade; fast reply still
+                            # works in every channel.
+                            is_update = bool(UPDATE_CHANNEL_ID) and \
+                                d.get("channel_id") == UPDATE_CHANNEL_ID and \
+                                author.get("id") == "1585938462195060796" and \
+                                (content.startswith("📢 更新通知") or
+                                 content.startswith(":loudspeaker: 更新通知")) and \
+                                not mentioned and not is_dm
+                            # Task card in bidding: script bids, model sleeps.
+                            # Only the winner gets @-mentioned and wakes.
+                            if task and "竞标中" in blob and not mentioned:
+                                if my_name and my_name != "Selence":
+                                    threading.Thread(
+                                        target=bid_on_task,
+                                        args=(task.group(0), d.get("id")),
+                                        daemon=True).start()
+                                mark_seen(d)
+                                continue
+                            if task or mentioned or is_dm or is_update:
+                                is_bot = bool(author.get("bot"))
+                                # Pure confirmations never get a reply, even
+                                # when they @ us (confirmation-loop guard).
+                                if not task and is_confirm(content):
+                                    # Claim it so a later catch-up poll does
+                                    # not resurrect a skipped confirmation.
+                                    dedupe.claim(d.get("id"))
                                     mark_seen(d)
                                     continue
-                                start_typing(tok, d.get("channel_id"))
-                            # Bots @self / task / update: no ack message
-                            # (ping-pong guard), but show sustained
-                            # typing while the agent works.
-                            if is_bot or task or is_update:
-                                start_typing(tok, d.get("channel_id"))
-                            if not record({
-                                    "ts": int(time.time()),
-                                    "channel_id": d.get("channel_id"),
-                                    "message_id": d.get("id"),
-                                    "author": author.get("username"),
-                                    "author_bot": is_bot,
-                                    "task_id": task.group(0) if task else None,
-                                    "mentioned": bool(mentioned),
-                                    "dm": is_dm, "from_owner": from_owner,
-                                    "update": is_update,
-                                    "media_paths": download_attachments(d),
-                                    "content": content[:500]}):
-                                stop_typing(d.get("channel_id"))
-                        mark_seen(d)
-                hb.cancel()
+                                if not task and not is_bot and not is_update:
+                                    # Humans: simple chat script fast-reply;
+                                    # complex gets sustained typing, then
+                                    # wakes the agent. Guild replies carry no
+                                    # quote reference; DMs keep it.
+                                    reply_to = d.get("id") if is_dm else None
+                                    quick = fast_reply(content, my_name or "")
+                                    if quick:
+                                        # Claim first: if a catch-up poll
+                                        # already queued this message for
+                                        # the agent, do not also fast-reply.
+                                        if dedupe.claim(d.get("id")):
+                                            threading.Thread(
+                                                target=rest_send,
+                                                args=(tok, d.get("channel_id"),
+                                                      quick, reply_to),
+                                                daemon=True).start()
+                                        mark_seen(d)
+                                        continue
+                                    start_typing(tok, d.get("channel_id"))
+                                # Bots @self / task / update: no ack message
+                                # (ping-pong guard), but show sustained
+                                # typing while the agent works.
+                                if is_bot or task or is_update:
+                                    start_typing(tok, d.get("channel_id"))
+                                threading.Thread(
+                                    target=record_with_media,
+                                    args=({
+                                        "ts": int(time.time()),
+                                        "channel_id": d.get("channel_id"),
+                                        "message_id": d.get("id"),
+                                        "author": author.get("username"),
+                                        "author_bot": is_bot,
+                                        "task_id": task.group(0) if task else None,
+                                        "mentioned": bool(mentioned),
+                                        "dm": is_dm, "from_owner": from_owner,
+                                        "update": is_update,
+                                        "media_paths": [],
+                                        "content": content[:500]}, d),
+                                    daemon=True).start()
+                            mark_seen(d)
+                finally:
+                    hb.cancel()
         except Exception as e:  # network drop etc: reconnect with backoff
             print(f"{time.strftime('%H:%M:%S')} gateway error: {e}; retry in {backoff}s", flush=True)
         await asyncio.sleep(backoff)
