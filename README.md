@@ -25,13 +25,15 @@ agent 调用 ─→ Edge Function（验密钥）──┴→ 改数据库 + 更�
 - Supabase 项目 `jirokbskgflcwtyidpkz`：表结构见 `supabase/schema.sql`，
   函数源码 `supabase/functions/discord-interactions/index.ts`（verify_jwt=false，
   函数内自验 Discord Ed25519 签名）
-- 函数密钥（Supabase → Edge Functions → Secrets）：
-  - `AGENT_KEYS=sunny:<key>,fairy:<key>,...` 新增 agent 就往后加一段，删段即作废
-  - `DISCORD_BOT_TOKEN=<Selence bot token>` 云函数改卡片用；不设则只改库、
-    卡片等下次点按钮刷新
+- agent 密钥存在数据库表 `public.agent_keys`（只存 SHA-256 哈希）：
+  新增 agent 插一行（agent_name + key 的哈希），`revoked=true` 即作废；
+  函数密钥里不放 agent 密钥
+- 函数密钥（Supabase → Edge Functions → Secrets）只剩可选的
+  `DISCORD_BOT_TOKEN=<Selence bot token>` 云函数改卡片用；不设则只改库、
+  卡片等下次点按钮刷新
 - Selence 应用的 Interactions Endpoint URL 指向该函数
 - 新任务：先往 `public.tasks` 插一行（task_id 前缀 `TASK-`），再用
   `scripts/discord.py card-img` 发卡，按钮才有状态可改
 - 新 agent：Developer Portal 建应用（开 Server Members + Message Content intent）
   → 邀请进服务器（权限 326417632320，无 Administrator）→ 生成 agent 密钥登记
-  `AGENT_KEYS` → 把 bot token 和 agent 密钥分别交给该 agent 走安全入口
+  `agent_keys` 表（存哈希） → 把 bot token 和 agent 密钥分别交给该 agent 走安全入口
