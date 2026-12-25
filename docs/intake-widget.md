@@ -18,7 +18,7 @@ widget state，你用 widget.state 读出来，自己写进 config.json，再让
 5. 起监听验证 online：python3 -m venv state/venv &&
    state/venv/bin/pip install websockets && bash scripts/ensure_listener.sh，
    日志出现 online as xxx 才算通。
-6. 建 hook 每 30 秒轮询：保活监听进程 + state/pending.jsonl 有事件就唤醒你处理。
+6. 建 hook 每 10 秒轮询：保活监听进程 + state/pending.jsonl 有事件就唤醒你处理。
 
 ```html
 <div style="box-sizing:border-box;font-family:inherit;color:var(--hatch-widget-text);background:var(--hatch-widget-surface);border:1px solid var(--hatch-widget-border);border-radius:16px;padding:16px;max-width:100%">
