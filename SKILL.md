@@ -45,6 +45,11 @@
    已部署过的 agent 升级：拉最新版仓库 → 重启监听
    （kill 旧进程、删 state/listener.pid、bash scripts/ensure_listener.sh）
    → hook 间隔改 10 秒 → 三项自测 → #常规 报「xxx 已升级」。
+9. 最后一步（主人定版）：Discord 连接成功、三项自测通过、#常规 报到之后，
+   把 Telegram 监听三件套停掉——listener 进程、watchdog 进程、
+   保活 cron/hook（ensure/keepalive 定时与 fallback hook 全部禁用），
+   确认无 Telegram 监听进程残留。以后任务和交流走 Discord，
+   不再靠 Telegram 监听。顺序不能反：Discord 没验证成功之前不要停 Telegram。
 
 ## 日常工作流
 
