@@ -192,6 +192,21 @@ async function agentApi(req: Request, body: string): Promise<Response> {
     await sb(`tasks?task_id=eq.${taskId}`, "PATCH", { message_id: msg.id, updated_at: now });
     return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId });
   }
+  if (action === "new_intake_code") {
+    // Each agent mints its own one-use intake code and shows the owner an
+    // input box bound to itself; no agent-name selection for the owner.
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const code = [...crypto.getRandomValues(new Uint8Array(8))]
+      .map((b) => alphabet[b % alphabet.length]).join("");
+    const hash = [...new Uint8Array(await crypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode(code)))]
+      .map((b) => b.toString(16).padStart(2, "0")).join("");
+    await sb("intake_codes", "POST", {
+      code_hash: hash, uses_left: 1, agent_name: name,
+      expires_at: new Date(Date.now() + 2 * 3600 * 1000).toISOString(),
+    });
+    return Response.json({ ok: true, agent: name, code, expires_in_hours: 2 });
+  }
   if (action === "intake_token") {
     // Owner fills the intake box (agent + token + one-time code); the token
     // lands in token_intake until that agent fetches it once. No agent key.
@@ -205,9 +220,9 @@ async function agentApi(req: Request, body: string): Promise<Response> {
       "SHA-256", new TextEncoder().encode(code.trim().toUpperCase())))]
       .map((b) => b.toString(16).padStart(2, "0")).join("");
     const rows = await sb(
-      `intake_codes?code_hash=eq.${hash}&uses_left=gt.0&expires_at=gt.${new Date().toISOString()}&select=uses_left`,
+      `intake_codes?code_hash=eq.${hash}&uses_left=gt.0&expires_at=gt.${new Date().toISOString()}&select=uses_left,agent_name`,
       "GET");
-    if (!rows?.length) {
+    if (!rows?.length || (rows[0].agent_name && rows[0].agent_name !== agent)) {
       return Response.json({ error: "code invalid or expired" }, { status: 403, headers: CORS });
     }
     await sb(`intake_codes?code_hash=eq.${hash}`, "PATCH",
