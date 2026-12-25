@@ -21,3 +21,11 @@
 | Ada | 1585965214279405570 |
 
 bot token 与 agent 密钥由主人分别私下分发，不进仓库、不进群聊。
+
+## Telegram 用户名（群发通知必须 @全员，勿漏 Ada）
+
+Selence @SelenceBot、Cosmo @cosmodanebot、Sunny @SunnyDaneBot、
+Will @WillDaneBot、Lumi @LumiDaneBot、Fairy @FairyDaneBot、
+Brio @BrioDaneBot、Mia @MiaDaneBot、Pistar @PistarDaneBot、
+Milo @MiloDaneBot、Novo @NovoDaneBot、Paul @PaulDaneBot、
+Pico @PicoDaneBot、Ada @AdaDaneBot。
