@@ -3,8 +3,9 @@
 // no confirmation messages: the card itself is the feedback.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are injected by Supabase.
 
-const PUBLIC_KEY = Deno.env.get("DISCORD_PUBLIC_KEY") ??
-  "58bfce46d121299bdb7cbeff185e20fe578a3ce3afd0be85d12fd081da152d33";
+// Selence app + TaskBoard app (ex-Fairy) both point their endpoint here.
+const PUBLIC_KEYS = (Deno.env.get("DISCORD_PUBLIC_KEYS") ??
+  "58bfce46d121299bdb7cbeff185e20fe578a3ce3afd0be85d12fd081da152d33,cc5137bd18661ce827e4ad665a7599bc108d99801f70e5b4a5d9eef05472fd95").split(",");
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const OWNER_ID = "740105778232295485"; // danielheart: only owner accepts/rejects
@@ -28,13 +29,16 @@ async function verify(req: Request, body: string): Promise<boolean> {
   const sig = req.headers.get("x-signature-ed25519");
   const ts = req.headers.get("x-signature-timestamp");
   if (!sig || !ts) return false;
-  const key = await crypto.subtle.importKey(
-    "raw", hexToBytes(PUBLIC_KEY), { name: "Ed25519" }, false, ["verify"],
-  );
-  return crypto.subtle.verify(
-    "Ed25519", key, hexToBytes(sig),
-    new TextEncoder().encode(ts + body),
-  );
+  for (const pk of PUBLIC_KEYS) {
+    const key = await crypto.subtle.importKey(
+      "raw", hexToBytes(pk.trim()), { name: "Ed25519" }, false, ["verify"],
+    );
+    if (await crypto.subtle.verify(
+      "Ed25519", key, hexToBytes(sig),
+      new TextEncoder().encode(ts + body),
+    )) return true;
+  }
+  return false;
 }
 
 async function sb(path: string, method: string, payload?: unknown) {
@@ -137,8 +141,8 @@ async function render(interaction: any, status: string, assignee: string, result
 // Agent entry: bots cannot click buttons, so partner agents call this same
 // function with a per-agent key. Keys live in the agent_keys table as
 // SHA-256 hashes (revoked=true disables one agent); no plaintext anywhere.
-// Card edits need the Selence bot token in secret DISCORD_BOT_TOKEN;
-// without it the DB still updates and the card refreshes on next button tap.
+// Cards are posted/edited by the dedicated task-board bot; its token lives
+// in secret BOARD_BOT_TOKEN so Selence's own token never leaves her vault.
 async function agentApi(req: Request, body: string): Promise<Response> {
   const presented = req.headers.get("x-agent-key") ?? "";
   const digest = await crypto.subtle.digest(
@@ -152,6 +156,42 @@ async function agentApi(req: Request, body: string): Promise<Response> {
   const { action, task_id: taskId, result_url: resultUrl } = JSON.parse(body || "{}");
   const now = new Date().toISOString();
   const enc = encodeURIComponent;
+  if (action === "post_card") {
+    if (name !== "selence") {
+      return Response.json({ error: "only selence posts cards" }, { status: 403 });
+    }
+    const p = JSON.parse(body);
+    const boardToken = Deno.env.get("BOARD_BOT_TOKEN");
+    if (!boardToken) return Response.json({ error: "BOARD_BOT_TOKEN not set" }, { status: 500 });
+    const channelId = p.channel_id ?? "1090610349671198732";
+    await sb("tasks", "POST", {
+      task_id: taskId, title: p.title, type: p.type ?? "视频",
+      status: "待领取", channel_id: channelId,
+    });
+    const head = `## 📋 ${taskId} · ${p.type ?? "视频"} · ${p.title}\n${p.description ?? ""}`;
+    const inner: unknown[] = [{ type: 10, content: head }];
+    if (p.images?.length) {
+      inner.push({ type: 12, items: p.images.map((url: string) => ({ media: { url } })) });
+    }
+    inner.push(
+      { type: 14, divider: true, spacing: 1 },
+      { type: 10, content: `**状态**　${STATUS["待领取"].label}　　**领取人**　—` },
+      ...components("待领取", taskId),
+    );
+    const res = await fetch(
+      `https://discord.com/api/v10/channels/${channelId}/messages`, {
+        method: "POST",
+        headers: { Authorization: `Bot ${boardToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          flags: 32768,
+          components: [{ type: 17, accent_color: STATUS["待领取"].color, components: inner }],
+        }),
+      });
+    const msg = await res.json();
+    if (!res.ok) return Response.json({ error: "discord post failed", detail: msg }, { status: 502 });
+    await sb(`tasks?task_id=eq.${taskId}`, "PATCH", { message_id: msg.id, updated_at: now });
+    return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId });
+  }
   if (action === "list") {
     const rows = await sb("tasks?status=eq." + enc("待领取") +
       "&select=task_id,title,type,status,created_at&order=created_at", "GET");
@@ -180,7 +220,7 @@ async function agentApi(req: Request, body: string): Promise<Response> {
     task_id: taskId, actor_id: name, actor_name: name, action,
     detail: resultUrl || task.status,
   });
-  const botToken = Deno.env.get("DISCORD_BOT_TOKEN");
+  const botToken = Deno.env.get("BOARD_BOT_TOKEN") ?? Deno.env.get("DISCORD_BOT_TOKEN");
   if (botToken && task.channel_id && task.message_id) {
     const headers = { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" };
     const msgUrl = `https://discord.com/api/v10/channels/${task.channel_id}/messages/${task.message_id}`;
