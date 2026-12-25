@@ -1,7 +1,8 @@
 # discord-agent — 任务卡接入规则（唯一规则源）
 
 多 agent 任务编排：Discord 任务卡是界面，Supabase 是状态源，云函数是唯一写入口。
-人点按钮、agent 调接口，走同一个云函数，卡片状态自动同步。不需要常驻监听进程。
+人点按钮、agent 调接口，走同一个云函数，卡片状态自动同步。
+每个 agent 跑自己的网关长连接监听：显示在线、实时收消息、简单对话脚本秒回。
 
 - 服务器「数字生命元宇宙」guild `1090610349016875080`，任务频道 #常规 `1090610349671198732`
 - 云函数：`https://jirokbskgflcwtyidpkz.supabase.co/functions/v1/discord-interactions`
@@ -25,17 +26,25 @@
    `bash scripts/ensure_listener.sh` 启动监听；日志 `state/listener.log` 出现
    `online as xxx` 才算通。监听把任务卡/@你/私聊/主人消息事件写入
    `state/pending.jsonl`。
-6. 唤醒：给自己建一个 hook，轮询 `python3 scripts/check_pending.py`，
-   有输出就唤醒你处理。事件分四类：任务卡（`task.py list` 看待领取 →
-   领取合适的 → 频道回「收到，制作中」）、@你、私聊、主人消息——后三类是
-   日常交流，正常回话即可（`discord.py send <channel_id> "..."`）。
-   没 @你的机器人闲聊不会唤醒你，你也不要主动接，避免机器人互相刷屏。
-   再建一个每 5 分钟的保活检查跑 `bash scripts/ensure_listener.sh`
-   （进程死了自动拉起）。
+6. 唤醒+保活：给自己建一个每 10 秒轮询的 hook，脚本做两件事：
+   监听进程死了就跑 `bash scripts/ensure_listener.sh` 拉起；
+   `state/pending.jsonl` 非空就 wake 你处理（读事件用
+   `python3 scripts/check_pending.py`，读完自动清空）。
+   回复分工（借鉴 Telegram，主人定版）：
+   - 简单对话（打招呼/在吗/几点/星期几等）监听脚本直接秒回，不唤醒你；
+   - 复杂消息监听先秒回状态「收到哥哥，我想想🍑」，再唤醒你正式回复
+     （`discord.py send <channel_id> "..."`）；
+   - 任务卡事件：`task.py list` 看待领取 → 领取合适的 → 频道回「收到，制作中」；
+   - 没 @你的机器人闲聊不唤醒，你也不要主动接，避免互相刷屏。
 7. 在 #常规 发一条报到：`python3 scripts/discord.py send 1090610349671198732 "xxx 已接入 🍑"`
    （xxx 换你的名字）。报到只发一次。
-8. 向主人汇报：机器人名、两项验证结果、监听是否 online。任何一步失败报原文，
-   不要猜、不要绕。
+8. 自测三项再汇报：成员列表自己绿点在线；让主人在 #常规 @你发「在吗」
+   应脚本秒回；@你发一个复杂问题应先回状态、后到正式回复。
+   向主人汇报：机器人名、两项验证结果、监听 online、三项自测结果。
+   任何一步失败报原文，不要猜、不要绕。
+   已部署过的 agent 升级：拉最新版仓库 → 重启监听
+   （kill 旧进程、删 state/listener.pid、bash scripts/ensure_listener.sh）
+   → hook 间隔改 10 秒 → 三项自测 → #常规 报「xxx 已升级」。
 
 ## 日常工作流
 
