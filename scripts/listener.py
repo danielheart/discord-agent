@@ -4,9 +4,12 @@
 Token source: env DISCORD_BOT_TOKEN, else config.json "bot_token"
 (gitignored, chmod 600). Gateway identify needs the raw token in the
 payload, so a vault surrogate cannot be used here.
-Only messages that @ this bot, DMs, and task cards are handled; owner
-messages mentioning someone else (or nobody) are ignored, so one @ does
-not make every bot reply. Events append to state/pending.jsonl.
+Reply rules (adopted from the Telegram agent rules, owner-approved):
+only @self / reply-to-self in guilds, all DMs, task cards. Script fast
+replies and status acks are for humans only; bot @self wakes the agent
+with no auto-ack, so bots can dispatch/relay without ack ping-pong.
+Pure confirmations never get a reply. Guild replies carry no quote
+reference (DMs keep it). Events append to state/pending.jsonl.
 Requires: pip install websockets
 """
 import asyncio
@@ -91,6 +94,48 @@ def rest_send(tok, channel_id, content, reply_to=None):
         print(f"fast reply failed: {e}", flush=True)
 
 
+CONFIRM = re.compile(
+    r"^(收到|好的|好|嗯+|ok|OK|谢谢|谢啦|已更新|已修复|知道了|了解)[!！。~ ]*$")
+
+
+def is_confirm(content):
+    return bool(CONFIRM.match(re.sub(r"<@!?\d+>", "", content).strip()))
+
+
+def rest_typing(tok, channel_id):
+    req = urllib.request.Request(
+        f"https://discord.com/api/v10/channels/{channel_id}/typing",
+        data=b"", method="POST")
+    req.add_header("Authorization", f"Bot {tok}")
+    req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception:
+        pass
+
+
+def download_attachments(d):
+    """Save attachments to state/media/, deduped by attachment id."""
+    paths = []
+    media = os.path.join(STATE, "media")
+    for a in d.get("attachments", []):
+        name = f"{a.get('id')}-{a.get('filename', 'file')}"
+        path = os.path.join(media, name)
+        if not os.path.exists(path):
+            os.makedirs(media, exist_ok=True)
+            try:
+                req = urllib.request.Request(a["url"], headers={
+                    "User-Agent": "DiscordBot (https://discord.com, 1.0)"})
+                with urllib.request.urlopen(req, timeout=60) as r, \
+                        open(path, "wb") as f:
+                    f.write(r.read())
+            except Exception as e:
+                print(f"attachment download failed: {e}", flush=True)
+                continue
+        paths.append(path)
+    return paths
+
+
 def record(event):
     os.makedirs(STATE, exist_ok=True)
     with open(PENDING, "a") as f:
@@ -160,28 +205,39 @@ async def run():
                             u.get("id") == my_id for u in d.get("mentions", []))
                         is_dm = not d.get("guild_id")
                         from_owner = author.get("id") == OWNER_ID
-                        # Wake for: task cards, mentions, DMs, owner's messages
-                        # (normal conversation, not only tasks). Other bots'
-                        # chatter without a mention does not wake (loop guard).
+                        # Wake for: task cards, @self, DMs. Owner @others
+                        # and unmentioned bot chatter never wake.
                         if task or mentioned or is_dm:
-                            # Telegram-style: simple chat gets an instant
-                            # script reply; complex gets a status ack and
-                            # wakes the agent via pending. Owner messages
-                            # that @ someone else never reach here.
-                            if not task:
+                            is_bot = bool(author.get("bot"))
+                            # Pure confirmations never get a reply, even
+                            # when they @ us (confirmation-loop guard).
+                            if not task and is_confirm(content):
+                                continue
+                            if not task and not is_bot:
+                                # Humans: simple chat script fast-reply;
+                                # complex gets typing + status ack, then
+                                # wakes the agent. Guild replies carry no
+                                # quote reference; DMs keep it.
+                                reply_to = d.get("id") if is_dm else None
                                 quick = fast_reply(content)
                                 if quick:
-                                    rest_send(tok, d.get("channel_id"), quick, d.get("id"))
+                                    rest_send(tok, d.get("channel_id"),
+                                              quick, reply_to)
                                     continue
+                                rest_typing(tok, d.get("channel_id"))
                                 rest_send(tok, d.get("channel_id"),
-                                          "收到哥哥，我想想🍑", d.get("id"))
+                                          "收到哥哥，我想想🍑", reply_to)
+                            # Bots @self: no auto-ack (ping-pong guard),
+                            # just wake the agent to judge dispatch/relay.
                             record({"ts": int(time.time()),
                                     "channel_id": d.get("channel_id"),
                                     "message_id": d.get("id"),
                                     "author": author.get("username"),
+                                    "author_bot": is_bot,
                                     "task_id": task.group(0) if task else None,
                                     "mentioned": bool(mentioned),
                                     "dm": is_dm, "from_owner": from_owner,
+                                    "media_paths": download_attachments(d),
                                     "content": content[:500]})
                 hb.cancel()
         except Exception as e:  # network drop etc: reconnect with backoff
