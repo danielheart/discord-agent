@@ -1,8 +1,20 @@
 #!/usr/bin/env python3
-"""Polling fallback: when the gateway listener is down (heartbeat stale),
-REST-poll channels for missed @self / update notices / task cards and
-append them to state/pending.jsonl so the hook wakes the agent.
-Run from the keepalive hook; cheap and idempotent via last-seen ids."""
+"""Catch-up poll (owner rule 2026-12-26, items 1+2).
+
+When the gateway listener was down (VM paused/restarted, gateway
+dropped), REST-poll the channels for everything after the saved
+per-channel cursor and enqueue missed @self / update notices /
+task-card bids into state/pending.jsonl.
+
+Unlike the old version this pages with after=<cursor> until caught
+up, so a long sleep with >30 new messages no longer skips the
+older missed mentions. The cursor only advances after the events
+are queued, and dedupe.enqueue drops anything already handled
+live, so re-running this is always safe and never double-answers.
+
+Triggers: hook.sh when the listener heartbeat is stale, and the
+listener itself on every fresh READY (wake-up catch-up).
+"""
 import json
 import os
 import sys
@@ -11,65 +23,98 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from discord import call  # noqa: E402
+import dedupe  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STATE = os.path.join(ROOT, "state")
-CHANNELS = ["1090610349671198732", "1585989057308000479"]  # 常规, 更新通知
+CHANNELS = dedupe.POLL_CHANNELS
 SELENCE_ID = "1585938462195060796"
+TASKBOARD_ID = "1582797114306596987"
+OWNER_ID = "740105778232295485"
+PAGE = 100
+MAX_PAGES = 20  # 2000 messages per channel per catch-up, plenty
+
+
+def fetch_after(channel_id, cursor):
+    """All messages after cursor, oldest first, paging until done."""
+    msgs, after = [], cursor
+    for _ in range(MAX_PAGES):
+        batch = call("GET", f"/channels/{channel_id}/messages"
+                             f"?limit={PAGE}&after={after}")
+        if not batch:
+            break
+        batch.sort(key=lambda m: int(m["id"]))
+        msgs.extend(batch)
+        after = batch[-1]["id"]
+        if len(batch) < PAGE:
+            break
+    return msgs
 
 
 def main():
-    os.makedirs(STATE, exist_ok=True)
-    seen_path = os.path.join(STATE, "poll-seen.json")
-    seen = json.load(open(seen_path)) if os.path.exists(seen_path) else {}
     me = call("GET", "/users/@me")
     my_id, my_name = me["id"], me["username"]
-    new_events = []
+    if dedupe.first_run():
+        # Upgrade/fresh install: baseline both cursors at the newest
+        # message and start the handled list empty (see dedupe).
+        for ch in CHANNELS:
+            latest = call("GET", f"/channels/{ch}/messages?limit=1")
+            if latest:
+                dedupe.mark_cursor(ch, latest[0]["id"])
+        dedupe.claim("baseline")
+        print(json.dumps({"ok": True, "agent": my_name, "new": 0,
+                          "baseline": True}))
+        return
+    new = 0
     for ch in CHANNELS:
-        msgs = call("GET", f"/channels/{ch}/messages?limit=30")
-        if not msgs:
+        cur = dedupe.cursor(ch)
+        if not cur:
+            latest = call("GET", f"/channels/{ch}/messages?limit=1")
+            if latest:
+                dedupe.mark_cursor(ch, latest[0]["id"])
             continue
-        latest = msgs[0]["id"]
-        last = seen.get(ch)
-        seen[ch] = latest
-        if not last:
-            continue  # first run: baseline only, no backlog flood
-        for m in reversed(msgs):
-            if int(m["id"]) <= int(last):
-                continue
+        msgs = fetch_after(ch, cur)
+        for m in msgs:
             author = m.get("author", {})
             if author.get("id") == my_id:
                 continue
             content = m.get("content", "")
-            mentioned = any(u.get("id") == my_id for u in m.get("mentions", []))
-            # task card seen via poll: bid too, so a dead gateway
-            # does not lose the 15s bidding window
-            if author.get("id") == "1582797114306596987" and my_name != "Selence":
+            mentioned = any(u.get("id") == my_id
+                            for u in m.get("mentions", []))
+            # Task card seen via poll: bid too, so a dead gateway
+            # does not lose the 15s bidding window. claim() keeps a
+            # re-poll from bidding twice on the same card message.
+            if author.get("id") == TASKBOARD_ID and my_name != "Selence":
                 blob = json.dumps(m, ensure_ascii=False)
-                for tid in set(re.findall(r"TASK-[A-Z0-9][A-Z0-9-]*", blob)):
-                    try:
-                        from task import call as task_call
-                        task_call({"action": "bid", "task_id": tid})
-                    except Exception:
-                        pass
-            is_update = (ch == CHANNELS[1] and author.get("id") == SELENCE_ID
+                tids = set(re.findall(r"TASK-[A-Z0-9][A-Z0-9-]*", blob))
+                if tids and dedupe.claim(f"bid:{m['id']}"):
+                    for tid in tids:
+                        try:
+                            from task import call as task_call
+                            task_call({"action": "bid", "task_id": tid})
+                        except Exception:
+                            pass
+                # No continue: a card that @s us (we won) must still
+                # enqueue below and wake the agent.
+            is_update = (ch == CHANNELS[1]
+                         and author.get("id") == SELENCE_ID
                          and content.startswith("📢 更新通知"))
             if mentioned or is_update:
-                new_events.append({
-                    "ts": int(time.time()), "channel_id": ch,
-                    "message_id": m["id"], "author": author.get("username"),
-                    "author_bot": bool(author.get("bot")),
-                    "task_id": None, "mentioned": mentioned, "dm": False,
-                    "from_owner": author.get("id") == "740105778232295485",
-                    "update": is_update, "media_paths": [],
-                    "content": content[:500], "via": "poll_fallback",
-                })
-    json.dump(seen, open(seen_path, "w"))
-    if new_events:
-        with open(os.path.join(STATE, "pending.jsonl"), "a") as f:
-            for e in new_events:
-                f.write(json.dumps(e, ensure_ascii=False) + "\n")
-    print(json.dumps({"ok": True, "agent": my_name, "new": len(new_events)}))
+                if dedupe.enqueue({
+                        "ts": int(time.time()), "channel_id": ch,
+                        "message_id": m["id"],
+                        "author": author.get("username"),
+                        "author_bot": bool(author.get("bot")),
+                        "task_id": None, "mentioned": mentioned,
+                        "dm": False,
+                        "from_owner": author.get("id") == OWNER_ID,
+                        "update": is_update, "media_paths": [],
+                        "content": content[:500],
+                        "via": "poll_fallback"}):
+                    new += 1
+        # Cursor last: if we died mid-scan, the next poll rescans
+        # from the old cursor and dedupe drops what already queued.
+        if msgs:
+            dedupe.mark_cursor(ch, msgs[-1]["id"])
+    print(json.dumps({"ok": True, "agent": my_name, "new": new}))
 
 
 if __name__ == "__main__":
