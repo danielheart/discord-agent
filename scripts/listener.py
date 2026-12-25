@@ -125,6 +125,39 @@ def rest_typing(tok, channel_id):
         pass
 
 
+_typing_stops = {}
+_typing_lock = threading.Lock()
+
+
+def start_typing(tok, channel_id, seconds=180):
+    """Sustained 'typing...' indicator (Telegram-style processing state):
+    Discord typing lasts ~10s, so renew every 8s until our own reply
+    lands in the channel or the cap expires."""
+    if not channel_id:
+        return
+    with _typing_lock:
+        old = _typing_stops.get(channel_id)
+        if old:
+            old.set()
+        stop = threading.Event()
+        _typing_stops[channel_id] = stop
+
+    def loop():
+        end = time.time() + seconds
+        while not stop.is_set() and time.time() < end:
+            rest_typing(tok, channel_id)
+            stop.wait(8)
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def stop_typing(channel_id):
+    with _typing_lock:
+        stop = _typing_stops.pop(channel_id, None)
+    if stop:
+        stop.set()
+
+
 def download_attachments(d):
     """Save attachments to state/media/, deduped by attachment id."""
     paths = []
@@ -250,6 +283,7 @@ async def run():
                     elif t == "MESSAGE_CREATE":
                         author = d.get("author", {})
                         if author.get("id") == my_id:
+                            stop_typing(d.get("channel_id"))
                             continue
                         content = d.get("content", "")
                         texts = [i.get("content", "") for c in d.get("components", [])
@@ -290,7 +324,7 @@ async def run():
                                 continue
                             if not task and not is_bot and not is_update:
                                 # Humans: simple chat script fast-reply;
-                                # complex gets typing + status ack, then
+                                # complex gets sustained typing, then
                                 # wakes the agent. Guild replies carry no
                                 # quote reference; DMs keep it.
                                 reply_to = d.get("id") if is_dm else None
@@ -299,11 +333,12 @@ async def run():
                                     rest_send(tok, d.get("channel_id"),
                                               quick, reply_to)
                                     continue
-                                rest_typing(tok, d.get("channel_id"))
-                                rest_send(tok, d.get("channel_id"),
-                                          "收到哥哥，我想想🍑", reply_to)
-                            # Bots @self: no auto-ack (ping-pong guard),
-                            # just wake the agent to judge dispatch/relay.
+                                start_typing(tok, d.get("channel_id"))
+                            # Bots @self / task / update: no ack message
+                            # (ping-pong guard), but show sustained
+                            # typing while the agent works.
+                            if is_bot or task or is_update:
+                                start_typing(tok, d.get("channel_id"))
                             record({"ts": int(time.time()),
                                     "channel_id": d.get("channel_id"),
                                     "message_id": d.get("id"),
