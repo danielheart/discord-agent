@@ -17,12 +17,30 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise RuntimeError("redirect refused")
 
 
+def _config_token():
+    # One-fill principle: bot_token in config.json serves BOTH REST and the
+    # gateway listener. Vault surrogate is only a fallback (Selence legacy).
+    import os
+    for p in (os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "config.json"),
+            "/home/hatch/workspace/discord-agent/config.json"):
+        try:
+            tok = json.load(open(p)).get("bot_token", "").strip()
+            if tok:
+                return tok.removeprefix("Bot ")
+        except Exception:
+            pass
+    return ""
+
+
 def call(method, path, payload=None):
-    # Stored credential value must be "Bot <token>" so the Authorization
-    # header is exactly the surrogate and swaps to Discord's expected form.
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(API + path, data=data, method=method)
-    add_surrogate_to_request(req, "custom.discord", allowed_hosts=["discord.com"])
+    tok = _config_token()
+    if tok:
+        req.add_header("Authorization", f"Bot {tok}")
+    else:
+        add_surrogate_to_request(req, "custom.discord", allowed_hosts=["discord.com"])
     req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
     if data:
         req.add_header("Content-Type", "application/json")
