@@ -12,6 +12,8 @@ const OWNER_ID = "740105778232295485"; // danielheart: only owner accepts/reject
 
 const STATUS: Record<string, { label: string; color: number }> = {
   "待领取": { label: "🟡 待领取", color: 0xf5c542 },
+  "竞标中": { label: "🟠 竞标中", color: 0xe67e22 },
+  "已挂起": { label: "🔴 已挂起", color: 0xed4245 },
   "已领取": { label: "🟢 已领取", color: 0x57f287 },
   "待验收": { label: "🔵 待验收", color: 0x5865f2 },
   "已完成": { label: "✅ 已完成", color: 0x95a5a6 },
@@ -138,6 +140,96 @@ async function render(interaction: any, status: string, assignee: string, result
   });
 }
 
+
+// --- Bidding + quota registry -------------------------------------------
+// Agents cannot know their remaining quota; the system learns from
+// outcomes: success -> ok, quota failure -> out + 6h cooldown, safety
+// block -> task suspended for prompt revision (agent NOT cooled down,
+// standby NOT burned on the same prompt).
+const AGENT_BOT_IDS: Record<string, string> = {
+  selence: "1585938462195060796", sunny: "1582797663374680258",
+  cosmo: "1585960190975672322", will: "1585960837170864268",
+  lumi: "1585961367423156294", brio: "1585961851810746378",
+  mia: "1585962314866237503", pistar: "1585962795080618037",
+  milo: "1585963254126092320", novo: "1585963773317881909",
+  paul: "1585964275615404172", pico: "1585964738624360520",
+  ada: "1585965214279405570",
+};
+const FAIL_REASONS = ["quota", "safety", "tool_error", "timeout", "quality", "capability"];
+
+async function boardSay(channelId: string, content: string) {
+  const tok = Deno.env.get("BOARD_BOT_TOKEN");
+  if (!tok || !channelId) return;
+  await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bot ${tok}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+}
+
+async function refreshCard(task: any) {
+  const tok = Deno.env.get("BOARD_BOT_TOKEN");
+  if (!tok || !task.channel_id || !task.message_id) return;
+  const headers = { Authorization: `Bot ${tok}`, "Content-Type": "application/json" };
+  const url = `https://discord.com/api/v10/channels/${task.channel_id}/messages/${task.message_id}`;
+  const msg = await (await fetch(url, { headers })).json();
+  if (msg.components) {
+    await fetch(url, { method: "PATCH", headers, body: JSON.stringify(
+      cardData(msg, task.status, task.assignee_name ?? "—", task.task_id,
+        false, task.result_url ?? undefined)) });
+  }
+}
+
+async function setAgentStatus(name: string, patch: Record<string, unknown>) {
+  const rows = await sb(`agent_status?agent_name=eq.${name}&select=agent_name`, "GET");
+  const payload = { ...patch, updated_at: new Date().toISOString() };
+  if (rows?.length) await sb(`agent_status?agent_name=eq.${name}`, "PATCH", payload);
+  else await sb("agent_status", "POST", { agent_name: name, ...payload });
+}
+
+// Pick the best waiting bidder and assign atomically; mention only the
+// winner so only that agent wakes. Returns winner name or null.
+async function assignNext(taskId: string): Promise<string | null> {
+  const task = (await sb(`tasks?task_id=eq.${taskId}&select=*`, "GET"))[0];
+  if (!task || !["竞标中", "待领取"].includes(task.status)) return null;
+  const bids = await sb(
+    `task_bids?task_id=eq.${taskId}&state=eq.waiting&order=score.desc,created_at.asc`, "GET");
+  for (const bid of bids ?? []) {
+    const st = (await sb(
+      `agent_status?agent_name=eq.${bid.agent_name}&select=cooldown_until`, "GET"))[0];
+    if (st?.cooldown_until && new Date(st.cooldown_until) > new Date()) continue;
+    const rows = await sb(
+      `tasks?task_id=eq.${taskId}&status=in.(${encodeURIComponent("竞标中")},${encodeURIComponent("待领取")})`,
+      "PATCH", {
+        status: "已领取", assignee_id: bid.agent_name, assignee_name: bid.agent_name,
+        lease_until: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
+        started_at: null, updated_at: new Date().toISOString(),
+      });
+    if (!rows?.length) return null; // someone else assigned first
+    await sb(`task_bids?task_id=eq.${taskId}&agent_name=eq.${bid.agent_name}`,
+      "PATCH", { state: "assigned" });
+    await sb("task_events", "POST", {
+      task_id: taskId, actor_id: "system", actor_name: "system",
+      action: "assign", detail: bid.agent_name,
+    });
+    await refreshCard(rows[0]);
+    const botId = AGENT_BOT_IDS[bid.agent_name];
+    await boardSay(task.channel_id,
+      `${botId ? `<@${botId}> ` : ""}${taskId} 已指派给你（竞标胜出），2 分钟内报 started，失败带原因码退回。`);
+    return bid.agent_name;
+  }
+  // Nobody available: back to 待领取 and tell Selence.
+  const rows = await sb(
+    `tasks?task_id=eq.${taskId}&status=eq.${encodeURIComponent("竞标中")}`,
+    "PATCH", { status: "待领取", bid_deadline: null, updated_at: new Date().toISOString() });
+  if (rows?.length) {
+    await refreshCard(rows[0]);
+    await boardSay(task.channel_id,
+      `<@${AGENT_BOT_IDS.selence}> ${taskId} 无人竞标或全在额度冷却，已回待领取。`);
+  }
+  return null;
+}
+
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "content-type, x-agent-key",
@@ -172,7 +264,8 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     const channelId = p.channel_id ?? "1090610349671198732";
     await sb("tasks", "POST", {
       task_id: taskId, title: p.title, type: p.type ?? "视频",
-      status: "待领取", channel_id: channelId,
+      status: "竞标中", channel_id: channelId,
+      bid_deadline: new Date(Date.now() + 15 * 1000).toISOString(),
     });
     const head = `## 📋 ${taskId} · ${p.type ?? "视频"} · ${p.title}\n${p.description ?? ""}`;
     const inner: unknown[] = [{ type: 10, content: head }];
@@ -181,8 +274,8 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     }
     inner.push(
       { type: 14, divider: true, spacing: 1 },
-      { type: 10, content: `**状态**　${STATUS["待领取"].label}　　**领取人**　—` },
-      ...components("待领取", taskId),
+      { type: 10, content: `**状态**　${STATUS["竞标中"].label}　　**领取人**　—（15 秒脚本竞标，只唤醒赢家）` },
+      ...components("竞标中", taskId),
     );
     const res = await fetch(
       `https://discord.com/api/v10/channels/${channelId}/messages`, {
@@ -190,7 +283,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
         headers: { Authorization: `Bot ${boardToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           flags: 32768,
-          components: [{ type: 17, accent_color: STATUS["待领取"].color, components: inner }],
+          components: [{ type: 17, accent_color: STATUS["竞标中"].color, components: inner }],
         }),
       });
     const msg = await res.json();
@@ -260,9 +353,82 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
         `https://discord.com/api/v10/channels/${task.channel_id}/messages/${task.message_id}`,
         { method: "DELETE", headers: { Authorization: `Bot ${boardToken}` } });
     }
+    await sb(`task_bids?task_id=eq.${taskId}`, "DELETE");
     await sb(`task_events?task_id=eq.${taskId}`, "DELETE");
     await sb(`tasks?task_id=eq.${taskId}`, "DELETE");
     return Response.json({ ok: true, deleted: taskId });
+  }
+
+  if (action === "bid") {
+    const st = (await sb(`agent_status?agent_name=eq.${name}&select=*`, "GET"))[0];
+    if (st?.cooldown_until && new Date(st.cooldown_until) > new Date()) {
+      return Response.json({ ok: false, skipped: "cooldown", until: st.cooldown_until });
+    }
+    const quota = st?.quota_state ?? "unknown";
+    let score = { ok: 100, unknown: 60, low: 30, out: 0 }[quota as string] ?? 60;
+    if (st?.last_success_at) {
+      const hrs = (Date.now() - new Date(st.last_success_at).getTime()) / 3600000;
+      score += Math.max(0, 20 - Math.floor(hrs)); // recent success first
+    }
+    score -= (st?.fail_streak ?? 0) * 5;
+    await sb(`task_bids?task_id=eq.${taskId}&agent_name=eq.${name}`, "DELETE");
+    await sb("task_bids", "POST",
+      { task_id: taskId, agent_name: name, quota_state: quota, score, state: "waiting" });
+    return Response.json({ ok: true, agent: name, quota_state: quota, score });
+  }
+  if (action === "assign") {
+    const task = (await sb(`tasks?task_id=eq.${taskId}&select=status,bid_deadline`, "GET"))[0];
+    if (!task) return Response.json({ ok: false, error: "no task" }, { status: 404 });
+    if (task.status === "竞标中" && task.bid_deadline &&
+        new Date(task.bid_deadline) > new Date()) {
+      return Response.json({ ok: false, waiting: true, deadline: task.bid_deadline });
+    }
+    const winner = await assignNext(taskId);
+    return Response.json({ ok: true, winner });
+  }
+  if (action === "started") {
+    const rows = await sb(
+      `tasks?task_id=eq.${taskId}&assignee_id=eq.${name}&status=eq.${encodeURIComponent("已领取")}`,
+      "PATCH", {
+        started_at: now,
+        lease_until: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        updated_at: now,
+      });
+    if (!rows?.length) return Response.json({ ok: false, error: "not assignee" }, { status: 409 });
+    return Response.json({ ok: true, agent: name, lease_minutes: 15 });
+  }
+  if (action === "status") {
+    const p = JSON.parse(body);
+    const quota = ["ok", "unknown", "low", "out"].includes(p.quota_state)
+      ? p.quota_state : "unknown";
+    await setAgentStatus(name, {
+      quota_state: quota,
+      cooldown_until: quota === "out"
+        ? new Date(Date.now() + (p.cooldown_hours ?? 6) * 3600000).toISOString() : null,
+    });
+    return Response.json({ ok: true, agent: name, quota_state: quota });
+  }
+  if (action === "sweep") {
+    // Selence only: lease-expired tasks go to the next standby bidder.
+    if (name !== "selence") return Response.json({ error: "selence only" }, { status: 403 });
+    const expired = await sb(
+      `tasks?status=eq.${encodeURIComponent("已领取")}&lease_until=lt.${now}&select=*`, "GET");
+    const moved: string[] = [];
+    for (const t of expired ?? []) {
+      await sb(`task_bids?task_id=eq.${t.task_id}&agent_name=eq.${t.assignee_id}`,
+        "PATCH", { state: "tried" });
+      await sb(`tasks?task_id=eq.${t.task_id}`, "PATCH", {
+        status: "竞标中", assignee_id: null, assignee_name: null,
+        bid_deadline: now, fail_reason: "timeout", updated_at: now,
+      });
+      await sb("task_events", "POST", {
+        task_id: t.task_id, actor_id: "system", actor_name: "system",
+        action: "timeout", detail: t.assignee_name,
+      });
+      const winner = await assignNext(t.task_id);
+      moved.push(`${t.task_id}:${t.assignee_name}->${winner ?? "none"}`);
+    }
+    return Response.json({ ok: true, swept: moved });
   }
   if (action === "list") {
     const rows = await sb("tasks?status=eq." + enc("待领取") +
@@ -276,8 +442,47 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     rows = await patch(`status=eq.${enc("待领取")}`,
       { status: "已领取", assignee_id: name, assignee_name: name });
   } else if (action === "return") {
-    rows = await patch(`assignee_id=eq.${name}&status=eq.${enc("已领取")}`,
-      { status: "待领取", assignee_id: null, assignee_name: null });
+    const p = JSON.parse(body);
+    const reason = FAIL_REASONS.includes(p.reason) ? p.reason : "tool_error";
+    if (reason === "safety") {
+      // Prompt/content problem: suspend for Selence to revise. Agent is
+      // NOT cooled down and standby is NOT burned on the same prompt.
+      rows = await patch(`assignee_id=eq.${name}&status=eq.${enc("已领取")}`,
+        { status: "已挂起", assignee_id: null, assignee_name: null,
+          fail_reason: reason, fail_detail: p.detail ?? null, lease_until: null });
+      if (rows.length) {
+        await sb("task_events", "POST", {
+          task_id: taskId, actor_id: name, actor_name: name,
+          action: "return", detail: `safety: ${p.detail ?? ""}`,
+        });
+        await refreshCard(rows[0]);
+        await boardSay(rows[0].channel_id,
+          `<@${AGENT_BOT_IDS.selence}> ${taskId} 被安全拦截已挂起（${name} 退回），等你改提示词后重发。原因：${p.detail ?? "未说明"}`);
+        return Response.json({ ok: true, agent: name, suspended: true, reason });
+      }
+    } else {
+      if (reason === "quota") {
+        await setAgentStatus(name, {
+          quota_state: "out", last_fail_at: now,
+          cooldown_until: new Date(Date.now() + 6 * 3600000).toISOString(),
+        });
+      }
+      rows = await patch(`assignee_id=eq.${name}&status=eq.${enc("已领取")}`,
+        { status: "竞标中", assignee_id: null, assignee_name: null,
+          bid_deadline: now, fail_reason: reason,
+          fail_detail: p.detail ?? null, lease_until: null });
+      if (rows.length) {
+        await sb(`task_bids?task_id=eq.${taskId}&agent_name=eq.${name}`,
+          "PATCH", { state: "tried" });
+        await sb("task_events", "POST", {
+          task_id: taskId, actor_id: name, actor_name: name,
+          action: "return", detail: `${reason}: ${p.detail ?? ""}`,
+        });
+        const winner = await assignNext(taskId);
+        return Response.json({ ok: true, agent: name, reason, next: winner });
+      }
+    }
+    return Response.json({ ok: false, error: `${taskId} 当前状态不允许 return` }, { status: 409 });
   } else if (action === "submit") {
     rows = await patch(`assignee_id=eq.${name}&status=eq.${enc("已领取")}`,
       { status: "待验收", result_url: resultUrl || null });
@@ -288,6 +493,11 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     return Response.json({ ok: false, error: `${taskId} 当前状态不允许 ${action}` }, { status: 409 });
   }
   const task = rows[0];
+  if (action === "submit") {
+    await setAgentStatus(name, {
+      quota_state: "ok", last_success_at: now, cooldown_until: null, fail_streak: 0,
+    });
+  }
   await sb("task_events", "POST", {
     task_id: taskId, actor_id: name, actor_name: name, action,
     detail: resultUrl || task.status,
