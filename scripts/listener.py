@@ -20,6 +20,7 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 import urllib.request
 
@@ -146,6 +147,34 @@ def download_attachments(d):
     return paths
 
 
+
+def _agent_call(payload):
+    try:
+        cfg = json.load(open(os.path.join(ROOT, "config.json")))
+        req = urllib.request.Request(
+            "https://jirokbskgflcwtyidpkz.supabase.co/functions/v1/discord-interactions",
+            data=json.dumps(payload).encode(), method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("x-agent-key", cfg.get("agent_key", ""))
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
+    except Exception as e:
+        print(f"agent call failed: {e}", flush=True)
+        return {}
+
+
+def bid_on_task(task_id):
+    """Script bidding: no model wake. Winner is @-mentioned by TaskBoard,
+    which wakes only that agent. Selence (dispatcher) never bids."""
+    out = _agent_call({"action": "bid", "task_id": task_id})
+    print(f"bid {task_id}: {out}", flush=True)
+    if out.get("ok"):
+        def _assign():
+            time.sleep(16)
+            print(f"assign {task_id}: {_agent_call({'action': 'assign', 'task_id': task_id})}",
+                  flush=True)
+        threading.Thread(target=_assign, daemon=True).start()
+
 def record(event):
     os.makedirs(STATE, exist_ok=True)
     with open(PENDING, "a") as f:
@@ -182,6 +211,7 @@ async def run():
                                        "device": "discord-agent"},
                         "presence": {"status": "online", "afk": False}}}))
                 my_id = None
+                my_name = None
                 async for raw in ws:
                     msg = json.loads(raw)
                     if msg.get("s") is not None:
@@ -196,6 +226,7 @@ async def run():
                         break
                     elif t == "READY":
                         my_id = d["user"]["id"]
+                        my_name = d["user"]["username"]
                         session_id = d["session_id"]
                         resume_url = d.get("resume_gateway_url")
                         backoff = 2
@@ -220,6 +251,14 @@ async def run():
                         is_update = bool(UPDATE_CHANNEL_ID) and \
                             d.get("channel_id") == UPDATE_CHANNEL_ID and \
                             (from_owner or author.get("username") == "Selence")
+                        # Task card in bidding: script bids, model sleeps.
+                        # Only the winner gets @-mentioned and wakes.
+                        if task and "竞标中" in blob and not mentioned:
+                            if my_name and my_name != "Selence":
+                                threading.Thread(
+                                    target=bid_on_task,
+                                    args=(task.group(0),), daemon=True).start()
+                            continue
                         if task or mentioned or is_dm or is_update:
                             is_bot = bool(author.get("bot"))
                             # Pure confirmations never get a reply, even
