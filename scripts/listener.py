@@ -14,6 +14,7 @@ Requires: pip install websockets
 """
 import asyncio
 import datetime
+import fcntl
 import json
 import os
 import random
@@ -247,4 +248,12 @@ async def run():
 
 
 if __name__ == "__main__":
+    # Single-instance lock: a second listener (old code) running beside
+    # the new one caused ack loops; refuse to start if one is alive.
+    os.makedirs(STATE, exist_ok=True)
+    _lock = open(os.path.join(STATE, "listener.lock"), "w")
+    try:
+        fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("another listener is already running")
     asyncio.run(run())
