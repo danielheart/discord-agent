@@ -11,9 +11,8 @@ cd "$REPO" || { echo "hook: repo not found $REPO"; exit 0; }
 # skip the catch-up poll for exactly the messages missed while down
 # (owner rule 2026-12-26, item 1). Poll is dedupe-safe, and the
 # listener also polls itself on READY, so overlap is harmless.
-HB="state/listener.heartbeat"
 STALE=0
-if [ ! -f "$HB" ] || [ $(( $(date +%s) - $(cat "$HB" 2>/dev/null || echo 0) )) -gt 60 ]; then
+if [ "$(python3 scripts/heartbeat.py age listener 2>/dev/null || echo 9999)" -gt 60 ]; then
   STALE=1
 fi
 bash scripts/ensure_listener.sh >/dev/null 2>&1
