@@ -273,9 +273,26 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     const boardToken = Deno.env.get("BOARD_BOT_TOKEN");
     if (!boardToken) return Response.json({ error: "BOARD_BOT_TOKEN not set" }, { status: 500 });
     const channelId = p.channel_id ?? "1090610349671198732";
+    // Idempotency (owner, 2026-12-27): same task_id, or same
+    // title+description+images content hash, returns the existing card
+    // instead of posting a duplicate. A genuinely revised task must
+    // change content (and the old card is cancelled first).
+    const idemSrc = p.idempotency_key ??
+      `${p.title ?? ""}\n${p.description ?? ""}\n${(p.images ?? []).join("\n")}`;
+    const idemDigest = await crypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode(idemSrc));
+    const idemKey = [...new Uint8Array(idemDigest)]
+      .map((b) => b.toString(16).padStart(2, "0")).join("");
+    const dup = (await sb(
+      `tasks?or=(task_id.eq.${enc(taskId)},idempotency_key.eq.${idemKey})&select=task_id,message_id,channel_id,status`,
+      "GET"))?.[0];
+    if (dup) {
+      return Response.json({ ok: true, duplicate: true, task_id: dup.task_id,
+        message_id: dup.message_id, channel_id: dup.channel_id, status: dup.status });
+    }
     await sb("tasks", "POST", {
       task_id: taskId, title: p.title, type: p.type ?? "视频",
-      status: "竞标中", channel_id: channelId,
+      status: "竞标中", channel_id: channelId, idempotency_key: idemKey,
       bid_deadline: new Date(Date.now() + 15 * 1000).toISOString(),
     });
     const head = `## 📋 ${taskId} · ${p.type ?? "视频"} · ${p.title}\n${p.description ?? ""}`;
