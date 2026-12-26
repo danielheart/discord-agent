@@ -54,10 +54,28 @@ def collect():
     return out
 
 
+def duty_beat():
+    """Mark duty window alive locally (listener video-bid gate) and in
+    the cloud registry (assignNext video gate)."""
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "duty.heartbeat"), "w") as f:
+        f.write(str(int(time.time())))
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from task import call
+        call({"action": "heartbeat", "duty": True})
+    except Exception:
+        pass
+
+
 def main():
     timeout = max(21600, int(sys.argv[1]) if len(sys.argv) > 1 else 21600)
     deadline = time.time() + timeout
+    last_beat = 0
     while time.time() < deadline:
+        if time.time() - last_beat > 30:
+            duty_beat()
+            last_beat = time.time()
         events = collect()
         if events:
             print("Discord 新事件（任务卡/@你）：")
