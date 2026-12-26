@@ -56,14 +56,32 @@ def collect():
 
 def duty_beat():
     """Mark duty window alive locally (listener video-bid gate) and in
-    the cloud registry (assignNext video gate)."""
+    the cloud registry (assignNext video gate). Piggybacks code version
+    and state/activity.json ({"activity": ..., "activity_task": ...})
+    for the coordination centre; both optional, script-only, no model."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import heartbeat as _hb
     _hb.beat("duty")
+    payload = {"action": "heartbeat", "duty": True}
     try:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import subprocess
+        v = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+                           capture_output=True, text=True, timeout=5)
+        if v.returncode == 0 and v.stdout.strip():
+            payload["version"] = v.stdout.strip()
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(STATE, "activity.json")) as f:
+            act = json.load(f)
+        if act.get("activity"):
+            payload["activity"] = act["activity"]
+            payload["activity_task"] = act.get("activity_task")
+    except Exception:
+        pass
+    try:
         from task import call
-        call({"action": "heartbeat", "duty": True})
+        call(payload)
     except Exception:
         pass
 
