@@ -229,10 +229,24 @@ def heartbeat_loop():
             _hb.beat("listener")
         except Exception:
             pass
-        # Cloud online proof is the duty window's sync alone (owner
-        # 2026-12-27): duty syncing = online. Listener keeps only the
-        # local heartbeat field for watchdog revive.
+        # Duty sync remains the generation-eligibility proof (owner
+        # 2026-12-27). The listener additionally reports last_seen +
+        # version every 30s for the coordination centre, so "online
+        # but no duty window" is distinguishable from truly offline.
+        # It never sets duty_until and never overwrites activity.
         tick += 1
+        if tick % 3 == 1:
+            payload = {"action": "heartbeat"}
+            try:
+                v = subprocess.run(
+                    ["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+                    capture_output=True, text=True, timeout=5)
+                if v.returncode == 0 and v.stdout.strip():
+                    payload["version"] = v.stdout.strip()
+            except Exception:
+                pass
+            threading.Thread(target=_agent_call, args=(payload,),
+                             daemon=True).start()
         time.sleep(10)
 
 
