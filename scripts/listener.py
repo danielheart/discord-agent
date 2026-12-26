@@ -436,21 +436,10 @@ async def run():
                                                  daemon=True).start()
                                 mark_seen(d)
                                 continue
-                            # Task card bidding, simple algorithm:
-                            # script bid = availability signal (video
-                            # only with live duty window), system picks
-                            # uniformly at random among eligible bidders
-                            # after a 5s window. Only assignee wakes.
+                            # No script bidding: system computes the
+                            # winner from duty/quota/cooldown/performance
+                            # state. Only the @-mentioned winner wakes.
                             if task and "竞标中" in blob and not mentioned:
-                                duty_ok = True
-                                if "· 视频 ·" in blob:
-                                    import heartbeat as _hb
-                                    duty_ok = _hb.age("duty") < 90
-                                if my_name and my_name != "Selence" and duty_ok:
-                                    threading.Thread(
-                                        target=bid_on_task,
-                                        args=(task.group(0), d.get("id")),
-                                        daemon=True).start()
                                 mark_seen(d)
                                 continue
                             # Task messages that do not @ us (assign
