@@ -1,7 +1,7 @@
 #!/bin/bash
 # Unified keepalive hook template (owner rule 2026-12-25): do not
 # hand-write your own. Copy/symlink this as your hook script and set
-# REPO to your discord-agent checkout. Runs every 30s:
+# REPO to your discord-agent checkout. Runs every 5s (owner rule 2026-12-26, Telegram-style fast response):
 # 1) revive dead listener  2) catch-up poll for missed @/updates
 # 3) emit wake marker when pending events exist
 REPO="${DISCORD_AGENT_REPO:-$HOME/workspace/discord-agent-repo}"
