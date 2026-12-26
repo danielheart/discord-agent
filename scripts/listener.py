@@ -236,20 +236,6 @@ def heartbeat_loop():
         time.sleep(10)
 
 
-def bid_on_task(task_id, message_id=None):
-    """Script bidding: no model wake. Winner is @-mentioned by TaskBoard,
-    which wakes only that agent. Selence (dispatcher) never bids."""
-    if message_id and not dedupe.claim(f"bid:{message_id}"):
-        return  # poll_fallback already bid on this card message
-    out = _agent_call({"action": "bid", "task_id": task_id})
-    print(f"bid {task_id}: {out}", flush=True)
-    if out.get("ok"):
-        def _assign():
-            time.sleep(6)
-            print(f"assign {task_id}: {_agent_call({'action': 'assign', 'task_id': task_id})}",
-                  flush=True)
-        threading.Thread(target=_assign, daemon=True).start()
-
 def save_presence(user_id, status, username=None):
     path = os.path.join(STATE, "presence.json")
     try:
@@ -414,7 +400,7 @@ async def run():
                                  content.startswith(":loudspeaker: 更新通知")) and \
                                 not mentioned and not is_dm
                             # Update notice: script fast-path, model sleeps
-                            # (owner rule 2026-12-26, like bidding).
+                            # (owner rule 2026-12-26).
                             # Only script failure wakes the model below.
                             if is_update and my_name != "Selence":
                                 m = re.search(r"更新通知\s+([0-9a-f]{7,40})",
@@ -436,7 +422,7 @@ async def run():
                                                  daemon=True).start()
                                 mark_seen(d)
                                 continue
-                            # No script bidding: system computes the
+                            # Selence hosts assignment; system computes the
                             # winner from duty/quota/cooldown/performance
                             # state. Only the @-mentioned winner wakes.
                             if task and "竞标中" in blob and not mentioned:
