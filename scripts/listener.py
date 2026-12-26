@@ -216,8 +216,10 @@ def _agent_call(payload):
 
 
 def heartbeat_loop():
-    # Local heartbeat file every 20s (ensure kills at >120s stale,
-    # poll fallback triggers at >60s); cloud last_seen every 300s.
+    # Local heartbeat file every 10s, Telegram-aligned thresholds
+    # (owner 2026-12-26): Watchdog checks every 20s, stale >45s means
+    # dropped (catch-up poll), >180s with process alive means hung
+    # (kill+revive); cloud last_seen every 300s.
     # Writing the file only every 300s made ensure restart a healthy
     # listener every ~2 min -> presence flapping (Pistar, 2026-12-25).
     tick = 0
@@ -227,10 +229,10 @@ def heartbeat_loop():
                 f.write(str(int(time.time())))
         except Exception:
             pass
-        if tick % 15 == 0:
+        if tick % 30 == 0:
             _agent_call({"action": "heartbeat"})
         tick += 1
-        time.sleep(20)
+        time.sleep(10)
 
 
 def bid_on_task(task_id, message_id=None):
