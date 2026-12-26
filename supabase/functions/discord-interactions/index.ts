@@ -201,13 +201,20 @@ async function assignNext(taskId: string): Promise<string | null> {
     .map((e: any) => e.detail));
   const agents = await sb(
     "agent_status?select=agent_name,quota_state,cooldown_until,duty_until", "GET");
+  // Bidding kept, algorithm simple: script bids are just availability
+  // signals; if anyone bid, pick uniformly among eligible bidders,
+  // otherwise fall back to the whole eligible pool.
+  const bids = await sb(
+    `task_bids?task_id=eq.${taskId}&state=eq.waiting&select=agent_name`, "GET");
+  const bidderNames = new Set((bids ?? []).map((b: any) => b.agent_name));
   const nowMs = Date.now();
   const eligible = (agents ?? []).filter((st: any) =>
     st.agent_name !== "selence" && !tried.has(st.agent_name) &&
     st.quota_state !== "out" &&
     !(st.cooldown_until && new Date(st.cooldown_until).getTime() > nowMs) &&
     (task.type !== "视频" ||
-      (st.duty_until && new Date(st.duty_until).getTime() > nowMs)));
+      (st.duty_until && new Date(st.duty_until).getTime() > nowMs)) &&
+    (bidderNames.size === 0 || bidderNames.has(st.agent_name)));
   for (let i = eligible.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [eligible[i], eligible[j]] = [eligible[j], eligible[i]];
@@ -295,7 +302,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     await sb("tasks", "POST", {
       task_id: taskId, title: p.title, type: p.type ?? "视频",
       status: "竞标中", channel_id: channelId, idempotency_key: idemKey,
-      bid_deadline: new Date(Date.now() + 15 * 1000).toISOString(),
+      bid_deadline: new Date(Date.now() + 5 * 1000).toISOString(),
     });
     const head = `## 📋 ${taskId} · ${p.type ?? "视频"} · ${p.title}\n${p.description ?? ""}`;
     const inner: unknown[] = [{ type: 10, content: head }];
@@ -304,7 +311,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     }
     inner.push(
       { type: 14, divider: true, spacing: 1 },
-      { type: 10, content: `**状态**　${STATUS["竞标中"].label}　　**领取人**　—（系统直接指派）` },
+      { type: 10, content: `**状态**　${STATUS["竞标中"].label}　　**领取人**　—（5 秒竞标，随机均等指派）` },
       ...components("竞标中", taskId),
     );
     const res = await fetch(
@@ -319,8 +326,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     const msg = await res.json();
     if (!res.ok) return Response.json({ error: "discord post failed", detail: msg }, { status: 502 });
     await sb(`tasks?task_id=eq.${taskId}`, "PATCH", { message_id: msg.id, updated_at: now });
-    const winner = await assignNext(taskId);
-    return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId, assignee: winner });
+    return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId });
   }
   if (action === "new_intake_code") {
     // Each agent mints its own one-use intake code and shows the owner an
