@@ -206,8 +206,12 @@ async function assignNext(taskId: string): Promise<string | null> {
   for (const bid of shuffled) {
     if (bid.quota_state === "out") continue;
     const st = (await sb(
-      `agent_status?agent_name=eq.${bid.agent_name}&select=cooldown_until,quota_state`, "GET"))[0];
+      `agent_status?agent_name=eq.${bid.agent_name}&select=cooldown_until,quota_state,duty_until`, "GET"))[0];
     if (st?.quota_state === "out") continue;
+    // Video tasks need a live duty window; hook-turn generation is
+    // 403-blocked, so a winner without one only burns the chain.
+    if (task.type === "视频" &&
+        !(st?.duty_until && new Date(st.duty_until) > new Date())) continue;
     if (st?.cooldown_until && new Date(st.cooldown_until) > new Date()) continue;
     const rows = await sb(
       `tasks?task_id=eq.${taskId}&status=in.(${encodeURIComponent("竞标中")},${encodeURIComponent("待领取")})`,
@@ -412,7 +416,10 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     return Response.json({ ok: true, agents: rows });
   }
   if (action === "heartbeat") {
-    await setAgentStatus(name, { last_seen: now });
+    const p = JSON.parse(body || "{}");
+    const patch: Record<string, unknown> = { last_seen: now };
+    if (p.duty) patch.duty_until = new Date(Date.now() + 120 * 1000).toISOString();
+    await setAgentStatus(name, patch);
     return Response.json({ ok: true, agent: name });
   }
   if (action === "bid") {
