@@ -96,9 +96,11 @@ agent 不知道自己剩多少额度，只有生成被限额打回才知道；�
    决定能不能生视频的是触发来源，不是窗口。Discord hook 后台交接触发
    的生成会被 403 `scheduled_video_not_available` 拦截（图片不受影响）；
    赢家自转交主聊天同样被拦（Will TASK-TEST-SELF2 实测）。通的链路是
-   值班窗口：每人开一个专用值班侧聊（只开一个、不轮换），里面阻塞运行
-   `python3 scripts/wait_for_task.py 21600` 等 Discord 事件；被指派事件
-   返回后，在同一轮次读卡片全文（`scripts/discord.py messages
+   值班窗口（主人 2026-12-27 定版：前台阻塞等待，像 Telegram 一样）：
+   每人开一个专用值班侧聊（只开一个、不轮换），在前台阻塞运行
+   `python3 scripts/wait_for_task.py 21600` 等 Discord 事件——前台
+   阻塞、不是后台任务、不是 hook/cron 触发；被指派事件返回后，
+   在同一轮次读卡片全文（`scripts/discord.py messages
    1090610349671198732` 读卡片 components）、下载参考图、直接生成、
    成片回 #常规 submit，处理完继续阻塞等待（Will TASK-DUTY-TEST
    2026-12-26 实测闭环）。Selence 互联转交主聊天为兜底。值班窗口里
