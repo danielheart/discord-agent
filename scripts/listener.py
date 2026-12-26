@@ -245,7 +245,7 @@ def bid_on_task(task_id, message_id=None):
     print(f"bid {task_id}: {out}", flush=True)
     if out.get("ok"):
         def _assign():
-            time.sleep(16)
+            time.sleep(6)
             print(f"assign {task_id}: {_agent_call({'action': 'assign', 'task_id': task_id})}",
                   flush=True)
         threading.Thread(target=_assign, daemon=True).start()
@@ -436,10 +436,21 @@ async def run():
                                                  daemon=True).start()
                                 mark_seen(d)
                                 continue
-                            # Task cards: system assigns directly from
-                            # duty/quota/cooldown state, no bidding.
-                            # Only the @-mentioned assignee wakes.
+                            # Task card bidding, simple algorithm:
+                            # script bid = availability signal (video
+                            # only with live duty window), system picks
+                            # uniformly at random among eligible bidders
+                            # after a 5s window. Only assignee wakes.
                             if task and "竞标中" in blob and not mentioned:
+                                duty_ok = True
+                                if "· 视频 ·" in blob:
+                                    import heartbeat as _hb
+                                    duty_ok = _hb.age("duty") < 90
+                                if my_name and my_name != "Selence" and duty_ok:
+                                    threading.Thread(
+                                        target=bid_on_task,
+                                        args=(task.group(0), d.get("id")),
+                                        daemon=True).start()
                                 mark_seen(d)
                                 continue
                             # Task messages that do not @ us (assign
