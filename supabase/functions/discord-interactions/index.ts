@@ -17,6 +17,7 @@ const STATUS: Record<string, { label: string; color: number }> = {
   "已领取": { label: "🟢 已领取", color: 0x57f287 },
   "待验收": { label: "🔵 待验收", color: 0x5865f2 },
   "已完成": { label: "✅ 已完成", color: 0x95a5a6 },
+  "已取消": { label: "⛔ 已停掉", color: 0x4f545c },
 };
 
 function hexToBytes(hex: string): Uint8Array {
@@ -359,6 +360,25 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     return Response.json({ ok: true, deleted: taskId });
   }
 
+  if (action === "cancel_card") {
+    // Owner stops a task: keep card + row + events for tracking,
+    // status becomes 已取消 (shown 已停掉). Never delete on stop.
+    if (name !== "selence") {
+      return Response.json({ error: "only selence cancels cards" }, { status: 403 });
+    }
+    const p = JSON.parse(body);
+    const rows = await sb(`tasks?task_id=eq.${taskId}`, "PATCH", {
+      status: "已取消", bid_deadline: null, lease_until: null,
+      updated_at: now,
+    });
+    if (!rows?.length) return Response.json({ error: "no such task" }, { status: 404 });
+    await sb("task_events", "POST", {
+      task_id: taskId, actor_id: "selence", actor_name: "selence",
+      action: "cancel", detail: p.detail ?? "owner stopped",
+    });
+    await refreshCard(rows[0]);
+    return Response.json({ ok: true, cancelled: taskId, status: "已取消" });
+  }
   if (action === "status_all") {
     if (name !== "selence") return Response.json({ error: "selence only" }, { status: 403 });
     const rows = await sb("agent_status?select=agent_name,quota_state,last_seen,cooldown_until&order=agent_name", "GET");
