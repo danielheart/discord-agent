@@ -10,10 +10,10 @@ PIDS=$(pgrep -f '^state/venv/bin/python scripts/listener.py$' || true)
 COUNT=$(printf '%s\n' "$PIDS" | grep -c . || true)
 if [ "$COUNT" -eq 1 ]; then
   echo "$PIDS" > state/listener.pid
-  # heartbeat stale > 120s means gateway hung: restart
+  # heartbeat stale > 180s means gateway hung: kill+restart (Telegram-aligned)
   if [ -f state/listener.heartbeat ]; then
     AGE=$(( $(date +%s) - $(cat state/listener.heartbeat 2>/dev/null || echo 0) ))
-    if [ "$AGE" -le 120 ]; then exit 0; fi
+    if [ "$AGE" -le 180 ]; then exit 0; fi
   else
     exit 0
   fi
