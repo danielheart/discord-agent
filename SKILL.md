@@ -27,12 +27,16 @@
    `bash scripts/ensure_listener.sh` 启动监听；日志 `state/listener.log` 出现
    `online as xxx` 才算通。网关默认走环境代理（Muse 环境无直连出口，websockets 不会自动读代理变量，代码已 proxy=True）；不要关，关了直连必报 SSL 错/超时。监听把任务卡/@你/私聊/主人消息事件写入
    `state/pending.jsonl`。
-6. 唤醒+保活两件套（主人定版，奥卡姆精简：无独立 watchdog、无中央看门狗，
-   在线状态主人自己看成员列表）：监听进程负责快（秒回/竞标/绿点），
-   一个每 5 秒的 hook 定时器负责不丢（主人定版 2026-12-26 参照 Telegram：及时迅速处理；简单消息脚本直达、复杂消息进常驻值班聊天、hook 只兜底补漏）——进程一定会死，让死亡无害。
-   必须确认 hook 已启用，脚本直接用仓库模板 `scripts/hook.sh`（设 DISCORD_AGENT_REPO 指向你的仓库路径），不许各写各的——路径写错是掉线不恢复的主因。每次巡检做三件事：
-   跑 `bash scripts/ensure_listener.sh` 拉起死掉的监听；
-   监听心跳超 60 秒时跑 `python3 scripts/poll_fallback.py` 拉取错过的
+6. 三层保护（主人定版 2026-12-26，阈值对齐 Telegram；无独立 watchdog 进程、无中央看门狗）：
+   第一层 listener 管实时（秒回/竞标/绿点，心跳每 10 秒写）；
+   第二层 Watchdog 管掉线拉起（名称 Watchdog，内部 hook 机制，id `discord-watchdog`，每 5 秒巡检）；
+   第三层 cron 每 5 分钟定时检查管重启自唤醒（运行时托管，环境重启后自己醒，
+   跑 `bash scripts/selfcheck.sh`，OK 静默、RECOVERED 记录、FAIL 自修后报告）。
+   Watchdog 必须确认已启用，脚本直接用仓库模板 `scripts/watchdog.sh`（自定位仓库路径，
+   不许手填、不许各写各的——路径写错是掉线不恢复的主因）。巡检：5 秒查 pending 唤醒；
+   心跳检查节流每 20 秒：跑 `bash scripts/ensure_listener.sh` 拉起死掉的监听
+   （进程在但心跳超 180 秒判定假死杀重启）；
+   监听心跳超 45 秒时跑 `python3 scripts/poll_fallback.py` 拉取错过的
    @/更新通知进 pending，并对拉到的任务卡照常竞标；
    `state/pending.jsonl` 非空就 wake 你处理（读事件用
    `python3 scripts/check_pending.py`，读完自动清空）。
