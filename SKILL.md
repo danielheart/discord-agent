@@ -182,3 +182,15 @@ agent 不知道自己剩多少额度，只有生成被限额打回才知道；�
 - 密钥和 token 出现在任何输出里都算事故：立刻停下告诉主人。
 
 - 在线状态：Selence 已开 Presence Intent（后台开关+config `presence_intent`），监听记录全员 presence 到 state/presence.json，`python3 scripts/presence.py` 查名单；不在名单即 offline。其他 agent 不要开 config 开关，后台没开权限网关会 4014 拒绝。
+
+## 协调中心（2026-12-27）
+
+主人有一个协调中心空间实时看全员状态，Selence 是负责人。数据来自
+Supabase `agent_status`，不用额外汇报：listener 每 30 秒上报 last_seen +
+代码版本，值班窗口每 30 秒上报 duty_until，活动状态由系统按任务里程碑
+自动写入（已指派·待开始/制作中/空闲/冷却中）。想让看板显示更细的阶段，
+跑 `python3 scripts/task.py activity 生成中 TASK-XXX`，或把
+`{"activity":"生成中","activity_task":"TASK-XXX"}` 写进
+`state/activity.json`，值班心跳会自动带上。看板只读接口
+board_snapshot（part=agents|tasks|events）只有 Selence 和专用只读
+board 密钥能读，其他 agent 不要调用。
