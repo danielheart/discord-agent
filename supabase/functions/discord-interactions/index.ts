@@ -188,6 +188,16 @@ async function setAgentStatus(name: string, patch: Record<string, unknown>) {
   else await sb("agent_status", "POST", { agent_name: name, ...payload });
 }
 
+// Coordination centre (owner, 2026-12-27): activity is derived from task
+// milestones the system already sees, so the board never guesses. Agents
+// may refine it via heartbeat {activity, activity_task, version}.
+async function setActivity(name: string, activity: string, taskId?: string | null) {
+  await setAgentStatus(name, {
+    activity, activity_task: taskId ?? null,
+    activity_at: new Date().toISOString(),
+  });
+}
+
 // Direct assignment, no bidding (owner, 2026-12-27): the system already
 // knows everyone's state — duty-window sync (= online, can generate),
 // quota label, cooldown, who already tried this task. Pick uniformly at
@@ -232,6 +242,7 @@ async function assignNext(taskId: string): Promise<string | null> {
       task_id: taskId, actor_id: "system", actor_name: "system",
       action: "assign", detail: st.agent_name,
     });
+    await setActivity(st.agent_name, "已指派·待开始", taskId);
     await refreshCard(rows[0]);
     const botId = AGENT_BOT_IDS[st.agent_name];
     await boardSay(task.channel_id,
@@ -421,10 +432,49 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     const rows = await sb("agent_status?select=agent_name,quota_state,last_seen,cooldown_until&order=agent_name", "GET");
     return Response.json({ ok: true, agents: rows });
   }
+  if (action === "board_snapshot") {
+    // Read-only coordination-centre feed. The dedicated 'board' key can
+    // do nothing else; selence may also read it for checks.
+    if (name !== "selence" && name !== "board") {
+      return Response.json({ error: "board only" }, { status: 403 });
+    }
+    // Split into small parts: the egress proxy truncates larger bodies
+    // (IncompleteRead past a few KB, seen 2026-12-27). part=agents|tasks|events
+    const part = JSON.parse(body || "{}").part ?? "agents";
+    if (part === "tasks") {
+      const tasks = await sb(
+        `tasks?status=in.(${["竞标中", "待领取", "已领取", "待验收", "已挂起", "已完成", "已取消"].map(enc).join(",")})` +
+        "&select=task_id,title,type,status,assignee_name,updated_at,started_at,lease_until,fail_reason&order=updated_at.desc&limit=25",
+        "GET");
+      return Response.json({ ok: true, server_time: now, tasks });
+    }
+    if (part === "events") {
+      const events = await sb(
+        "task_events?select=task_id,actor_name,action,created_at&order=id.desc&limit=20",
+        "GET");
+      return Response.json({ ok: true, server_time: now, events });
+    }
+    const agents = await sb(
+      "agent_status?select=agent_name,quota_state,cooldown_until,last_seen,duty_until,activity,activity_task,activity_at,version_head&order=agent_name",
+      "GET");
+    return Response.json({ ok: true, server_time: now, agents });
+  }
+  if (name === "board") {
+    return Response.json({ error: "board key is read-only" }, { status: 403 });
+  }
   if (action === "heartbeat") {
     const p = JSON.parse(body || "{}");
     const patch: Record<string, unknown> = { last_seen: now };
     if (p.duty) patch.duty_until = new Date(Date.now() + 120 * 1000).toISOString();
+    if (typeof p.version === "string" && p.version) {
+      patch.version_head = p.version.slice(0, 40);
+    }
+    if (typeof p.activity === "string" && p.activity) {
+      patch.activity = p.activity.slice(0, 60);
+      patch.activity_task = typeof p.activity_task === "string"
+        ? p.activity_task.slice(0, 80) : null;
+      patch.activity_at = now;
+    }
     await setAgentStatus(name, patch);
     return Response.json({ ok: true, agent: name });
   }
@@ -464,6 +514,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
         updated_at: now,
       });
     if (!rows?.length) return Response.json({ ok: false, error: "not assignee" }, { status: 409 });
+    await setActivity(name, "制作中", taskId);
     return Response.json({ ok: true, agent: name, lease_minutes: 15 });
   }
   if (action === "status") {
@@ -509,14 +560,12 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       const remindAge = st.last_reminded_at
         ? Date.now() - new Date(st.last_reminded_at).getTime() : Infinity;
       if (dutyAge > 10 * 60 * 1000 && remindAge > 60 * 60 * 1000) {
-        const botId = AGENT_BOT_IDS[st.agent_name];
-        if (botId) {
-          await boardSay("1090610349671198732",
-            `<@${botId}> 值班窗口心跳已过期，请立刻重开值班侧聊前台阻塞运行 python3 scripts/wait_for_task.py 21600，同步恢复才算在线。`);
-          await sb(`agent_status?agent_name=eq.${st.agent_name}`, "PATCH",
-            { last_reminded_at: now });
-          reminded.push(st.agent_name);
-        }
+        // Expired duty window = likely offline; Discord @ won't reach
+        // them. Selence activates via Muse interconnect instead
+        // (owner, 2026-12-27). Sweep only reports who is expired.
+        await sb(`agent_status?agent_name=eq.${st.agent_name}`, "PATCH",
+          { last_reminded_at: now });
+        reminded.push(st.agent_name);
       }
     }
     return Response.json({ ok: true, swept: moved, reminded });
@@ -546,6 +595,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
           task_id: taskId, actor_id: name, actor_name: name,
           action: "return", detail: `safety: ${p.detail ?? ""}`,
         });
+        await setActivity(name, "空闲");
         await refreshCard(rows[0]);
         await boardSay(rows[0].channel_id,
           `<@${AGENT_BOT_IDS.selence}> ${taskId} 被安全拦截已挂起（${name} 退回），等你改提示词后重发。原因：${p.detail ?? "未说明"}`);
@@ -569,6 +619,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
           task_id: taskId, actor_id: name, actor_name: name,
           action: "return", detail: `${reason}: ${p.detail ?? ""}`,
         });
+        await setActivity(name, reason === "quota" ? "冷却中" : "空闲");
         const winner = await assignNext(taskId);
         return Response.json({ ok: true, agent: name, reason, next: winner });
       }
@@ -587,8 +638,10 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
   if (action === "submit") {
     await setAgentStatus(name, {
       quota_state: "ok", last_success_at: now, cooldown_until: null, fail_streak: 0,
+      activity: "空闲", activity_task: null, activity_at: now,
     });
   }
+  if (action === "claim") await setActivity(name, "制作中", taskId);
   await sb("task_events", "POST", {
     task_id: taskId, actor_id: name, actor_name: name, action,
     detail: resultUrl || task.status,
