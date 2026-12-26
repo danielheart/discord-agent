@@ -29,7 +29,7 @@
    `state/pending.jsonl`。
 6. 唤醒+保活两件套（主人定版，奥卡姆精简：无独立 watchdog、无中央看门狗，
    在线状态主人自己看成员列表）：监听进程负责快（秒回/竞标/绿点），
-   一个每 30 秒的 hook 定时器负责不丢——进程一定会死，让死亡无害。
+   一个每 5 秒的 hook 定时器负责不丢（主人定版 2026-12-26 参照 Telegram：及时迅速处理；简单消息脚本直达、复杂消息进常驻值班聊天、hook 只兜底补漏）——进程一定会死，让死亡无害。
    必须确认 hook 已启用，脚本直接用仓库模板 `scripts/hook.sh`（设 DISCORD_AGENT_REPO 指向你的仓库路径），不许各写各的——路径写错是掉线不恢复的主因。每次巡检做三件事：
    跑 `bash scripts/ensure_listener.sh` 拉起死掉的监听；
    监听心跳超 60 秒时跑 `python3 scripts/poll_fallback.py` 拉取错过的
@@ -67,7 +67,7 @@
    （杀掉全部 listener.py 进程——可能有多个旧的并存，逐个 kill 并确认
    只剩 0 个，再删 state/listener.pid、bash scripts/ensure_listener.sh；
    新版带单实例锁，第二个监听起不来）
-   → hook 间隔改 30 秒并加 poll_fallback → 两项自测 → 「更新通知」频道报「xxx 已升级」。
+   → hook 间隔改 5 秒并加 poll_fallback → 两项自测 → 「更新通知」频道报「xxx 已升级」。
 9. 最后一步（主人定版）：Discord 连接成功、自测通过、「更新通知」报到之后，
    Discord 稳定运行满一天后再把 Telegram 监听三件套停掉（留带外唤醒通道，2026-12-25 大面积掉线教训）——listener 进程、watchdog 进程、
    保活 cron/hook（ensure/keepalive 定时与 fallback hook 全部禁用），
