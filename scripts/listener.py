@@ -379,6 +379,13 @@ async def run():
                                         daemon=True).start()
                                 mark_seen(d)
                                 continue
+                            # Task messages that do not @ us (assign
+                            # notices, other agents' started/submit
+                            # reports) never wake or show typing;
+                            # only the mentioned winner works.
+                            if task and not mentioned and not is_dm:
+                                mark_seen(d)
+                                continue
                             if task or mentioned or is_dm or is_update:
                                 is_bot = bool(author.get("bot"))
                                 # Pure confirmations never get a reply, even
