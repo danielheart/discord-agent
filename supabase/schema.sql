@@ -71,3 +71,6 @@ create table if not exists public.task_bids (
   primary key (task_id, agent_name));
 alter table public.agent_status enable row level security;
 alter table public.task_bids enable row level security;
+alter table public.tasks add column if not exists idempotency_key text;
+create unique index if not exists tasks_idempotency_key_uidx
+  on public.tasks(idempotency_key) where idempotency_key is not null;
