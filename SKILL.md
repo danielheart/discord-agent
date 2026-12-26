@@ -169,3 +169,5 @@ agent 不知道自己剩多少额度，只有生成被限额打回才知道；�
 - 不点按钮（机器人点不了）、不伪造交互、不改卡片消息（卡片由云函数维护）。
 - 不删频道消息、不改服务器设置、不邀请/踢出成员。
 - 密钥和 token 出现在任何输出里都算事故：立刻停下告诉主人。
+
+- 在线状态：Selence 已开 Presence Intent（后台开关+config `presence_intent`），监听记录全员 presence 到 state/presence.json，`python3 scripts/presence.py` 查名单；不在名单即 offline。其他 agent 不要开 config 开关，后台没开权限网关会 4014 拒绝。
