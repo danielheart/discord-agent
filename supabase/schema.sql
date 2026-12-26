@@ -74,3 +74,10 @@ alter table public.task_bids enable row level security;
 alter table public.tasks add column if not exists idempotency_key text;
 create unique index if not exists tasks_idempotency_key_uidx
   on public.tasks(idempotency_key) where idempotency_key is not null;
+
+-- Coordination centre (2026-12-27): activity derived from task milestones,
+-- version reported with the duty heartbeat; 'board' agent key is read-only.
+alter table public.agent_status add column if not exists activity text;
+alter table public.agent_status add column if not exists activity_task text;
+alter table public.agent_status add column if not exists activity_at timestamptz;
+alter table public.agent_status add column if not exists version_head text;
