@@ -436,23 +436,10 @@ async def run():
                                                  daemon=True).start()
                                 mark_seen(d)
                                 continue
-                            # Task card in bidding: script bids, model sleeps.
-                            # Only the winner gets @-mentioned and wakes.
+                            # Task cards: system assigns directly from
+                            # duty/quota/cooldown state, no bidding.
+                            # Only the @-mentioned assignee wakes.
                             if task and "竞标中" in blob and not mentioned:
-                                # Video tasks: only bid with a live duty
-                                # window (fresh duty.heartbeat). Hook-turn
-                                # video generation is 403-blocked, so
-                                # bidding without one just burns the
-                                # standby chain (2026-12-27).
-                                duty_ok = True
-                                if "· 视频 ·" in blob:
-                                    import heartbeat as _hb
-                                    duty_ok = _hb.age("duty") < 90
-                                if my_name and my_name != "Selence" and duty_ok:
-                                    threading.Thread(
-                                        target=bid_on_task,
-                                        args=(task.group(0), d.get("id")),
-                                        daemon=True).start()
                                 mark_seen(d)
                                 continue
                             # Task messages that do not @ us (assign
