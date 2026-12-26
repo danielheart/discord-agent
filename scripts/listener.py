@@ -411,6 +411,16 @@ async def run():
                                 continue
                             if task or mentioned or is_dm or is_update:
                                 is_bot = bool(author.get("bot"))
+                                # Assign notice @winner: script started ack
+                                # in seconds, model wakes for the work and
+                                # must not repeat the ack.
+                                if task and mentioned and "已指派给你" in blob \
+                                        and dedupe.claim(d.get("id") + ":ack"):
+                                    threading.Thread(
+                                        target=rest_send,
+                                        args=(tok, d.get("channel_id"),
+                                              f"收到，制作中 {task.group(0)}"),
+                                        daemon=True).start()
                                 # Pure confirmations never get a reply, even
                                 # when they @ us (confirmation-loop guard).
                                 if not task and is_confirm(content):
