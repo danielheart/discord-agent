@@ -11,8 +11,8 @@ COUNT=$(printf '%s\n' "$PIDS" | grep -c . || true)
 if [ "$COUNT" -eq 1 ]; then
   echo "$PIDS" > state/listener.pid
   # heartbeat stale > 180s means gateway hung: kill+restart (Telegram-aligned)
-  if [ -f state/listener.heartbeat ]; then
-    AGE=$(( $(date +%s) - $(cat state/listener.heartbeat 2>/dev/null || echo 0) ))
+  if [ -f state/heartbeat.json ]; then
+    AGE=$(python3 scripts/heartbeat.py age listener 2>/dev/null || echo 9999)
     if [ "$AGE" -le 180 ]; then exit 0; fi
   else
     exit 0
@@ -22,7 +22,7 @@ fi
 for p in $PIDS; do kill "$p" 2>/dev/null || true; done
 sleep 2
 for p in $PIDS; do kill -9 "$p" 2>/dev/null || true; done
-rm -f state/listener.pid state/listener.heartbeat
+rm -f state/listener.pid
 PY=state/venv/bin/python
 if [ ! -x "$PY" ]; then
   echo "no state/venv: run python3 -m venv state/venv && state/venv/bin/pip install websockets" >&2
