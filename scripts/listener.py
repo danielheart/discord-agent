@@ -438,7 +438,20 @@ async def run():
                             # Task card in bidding: script bids, model sleeps.
                             # Only the winner gets @-mentioned and wakes.
                             if task and "竞标中" in blob and not mentioned:
-                                if my_name and my_name != "Selence":
+                                # Video tasks: only bid with a live duty
+                                # window (fresh duty.heartbeat). Hook-turn
+                                # video generation is 403-blocked, so
+                                # bidding without one just burns the
+                                # standby chain (2026-12-27).
+                                duty_ok = True
+                                if "· 视频 ·" in blob:
+                                    try:
+                                        age = time.time() - os.path.getmtime(
+                                            os.path.join(STATE, "duty.heartbeat"))
+                                        duty_ok = age < 90
+                                    except OSError:
+                                        duty_ok = False
+                                if my_name and my_name != "Selence" and duty_ok:
                                     threading.Thread(
                                         target=bid_on_task,
                                         args=(task.group(0), d.get("id")),
