@@ -12,9 +12,8 @@ NOW=$(date +%s)
 LAST=$(cat state/watchdog.last 2>/dev/null || echo 0)
 if [ $((NOW - LAST)) -ge 20 ]; then
   echo "$NOW" > state/watchdog.last
-  HB="state/listener.heartbeat"
   STALE=0
-  if [ ! -f "$HB" ] || [ $((NOW - $(cat "$HB" 2>/dev/null || echo 0))) -gt 45 ]; then
+  if [ "$(python3 scripts/heartbeat.py age listener 2>/dev/null || echo 9999)" -gt 45 ]; then
     STALE=1
   fi
   bash scripts/ensure_listener.sh >/dev/null 2>&1
