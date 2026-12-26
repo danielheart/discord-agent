@@ -369,6 +369,29 @@ async def run():
                                 (content.startswith("📢 更新通知") or
                                  content.startswith(":loudspeaker: 更新通知")) and \
                                 not mentioned and not is_dm
+                            # Update notice: script fast-path, model sleeps
+                            # (owner rule 2026-12-26, like bidding).
+                            # Only script failure wakes the model below.
+                            if is_update and my_name != "Selence":
+                                m = re.search(r"更新通知\s+([0-9a-f]{7,40})",
+                                              content)
+                                def _upd(h=m.group(1) if m else ""):
+                                    r = subprocess.run(
+                                        [sys.executable,
+                                         os.path.join(ROOT, "scripts",
+                                                      "self_update.py"), h, my_name or ""],
+                                        capture_output=True, timeout=120)
+                                    if r.returncode != 0:
+                                        record({"ts": int(time.time()),
+                                                "channel_id": d.get("channel_id"),
+                                                "message_id": d.get("id"),
+                                                "author": "Selence",
+                                                "update": True,
+                                                "content": content[:500]})
+                                threading.Thread(target=_upd,
+                                                 daemon=True).start()
+                                mark_seen(d)
+                                continue
                             # Task card in bidding: script bids, model sleeps.
                             # Only the winner gets @-mentioned and wakes.
                             if task and "竞标中" in blob and not mentioned:
