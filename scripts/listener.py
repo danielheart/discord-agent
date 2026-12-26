@@ -225,8 +225,8 @@ def heartbeat_loop():
     tick = 0
     while True:
         try:
-            with open(os.path.join(STATE, "listener.heartbeat"), "w") as f:
-                f.write(str(int(time.time())))
+            import heartbeat as _hb
+            _hb.beat("listener")
         except Exception:
             pass
         if tick % 30 == 0:
@@ -445,12 +445,8 @@ async def run():
                                 # standby chain (2026-12-27).
                                 duty_ok = True
                                 if "· 视频 ·" in blob:
-                                    try:
-                                        age = time.time() - os.path.getmtime(
-                                            os.path.join(STATE, "duty.heartbeat"))
-                                        duty_ok = age < 90
-                                    except OSError:
-                                        duty_ok = False
+                                    import heartbeat as _hb
+                                    duty_ok = _hb.age("duty") < 90
                                 if my_name and my_name != "Selence" and duty_ok:
                                     threading.Thread(
                                         target=bid_on_task,
