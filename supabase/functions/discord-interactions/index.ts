@@ -497,7 +497,29 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       const winner = await assignNext(t.task_id);
       moved.push(`${t.task_id}:${t.assignee_name}->${winner ?? "none"}`);
     }
-    return Response.json({ ok: true, swept: moved });
+    // Self-heal reminder: duty heartbeat expired >10min -> @ them in
+    // #常规 to reopen the foreground duty window, at most hourly.
+    const agents = await sb(
+      "agent_status?select=agent_name,duty_until,last_reminded_at", "GET");
+    const reminded: string[] = [];
+    for (const st of agents ?? []) {
+      if (st.agent_name === "selence") continue;
+      const dutyAge = st.duty_until
+        ? Date.now() - new Date(st.duty_until).getTime() : Infinity;
+      const remindAge = st.last_reminded_at
+        ? Date.now() - new Date(st.last_reminded_at).getTime() : Infinity;
+      if (dutyAge > 10 * 60 * 1000 && remindAge > 60 * 60 * 1000) {
+        const botId = AGENT_BOT_IDS[st.agent_name];
+        if (botId) {
+          await boardSay("1090610349671198732",
+            `<@${botId}> 值班窗口心跳已过期，请立刻重开值班侧聊前台阻塞运行 python3 scripts/wait_for_task.py 21600，同步恢复才算在线。`);
+          await sb(`agent_status?agent_name=eq.${st.agent_name}`, "PATCH",
+            { last_reminded_at: now });
+          reminded.push(st.agent_name);
+        }
+      }
+    }
+    return Response.json({ ok: true, swept: moved, reminded });
   }
   if (action === "list") {
     const rows = await sb("tasks?status=eq." + enc("待领取") +
