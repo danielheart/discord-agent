@@ -235,7 +235,7 @@ async function assignNext(taskId: string): Promise<string | null> {
     await refreshCard(rows[0]);
     const botId = AGENT_BOT_IDS[st.agent_name];
     await boardSay(task.channel_id,
-      `${botId ? `<@${botId}> ` : ""}${taskId} 已指派给你，2 分钟内报 started，失败带原因码退回。`);
+      `${botId ? `<@${botId}> ` : ""}${taskId} 竞标胜出，已指派给你，2 分钟内报 started，失败带原因码退回。`);
     return st.agent_name;
   }
   // Nobody eligible: back to 待领取 and tell Selence.
@@ -311,7 +311,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     }
     inner.push(
       { type: 14, divider: true, spacing: 1 },
-      { type: 10, content: `**状态**　${STATUS["竞标中"].label}　　**领取人**　—（5 秒竞标，随机均等指派）` },
+      { type: 10, content: `**状态**　${STATUS["竞标中"].label}　　**领取人**　—（系统竞标中）` },
       ...components("竞标中", taskId),
     );
     const res = await fetch(
@@ -326,7 +326,8 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     const msg = await res.json();
     if (!res.ok) return Response.json({ error: "discord post failed", detail: msg }, { status: 502 });
     await sb(`tasks?task_id=eq.${taskId}`, "PATCH", { message_id: msg.id, updated_at: now });
-    return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId });
+    const winner = await assignNext(taskId);
+    return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId, assignee: winner });
   }
   if (action === "new_intake_code") {
     // Each agent mints its own one-use intake code and shows the owner an
