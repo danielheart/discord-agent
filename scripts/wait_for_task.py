@@ -19,7 +19,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("DISCORD_AGENT_STATE") or os.path.join(ROOT, "state")
 PENDING = os.path.join(STATE, "pending.jsonl")
-HEARTBEAT = os.path.join(STATE, "listener.heartbeat")
+
 
 
 def drain(path):
@@ -57,9 +57,9 @@ def collect():
 def duty_beat():
     """Mark duty window alive locally (listener video-bid gate) and in
     the cloud registry (assignNext video gate)."""
-    os.makedirs(STATE, exist_ok=True)
-    with open(os.path.join(STATE, "duty.heartbeat"), "w") as f:
-        f.write(str(int(time.time())))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import heartbeat as _hb
+    _hb.beat("duty")
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from task import call
@@ -81,10 +81,9 @@ def main():
             print("Discord 新事件（任务卡/@你）：")
             print("\n".join(events))
             return 0
-        try:
-            age = time.time() - os.path.getmtime(HEARTBEAT)
-        except OSError:
-            age = 9999
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import heartbeat as _hb
+        age = _hb.age("listener")
         if age > 180:
             print(f"listener heartbeat stale {int(age)}s", file=sys.stderr)
             return 2
