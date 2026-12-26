@@ -21,7 +21,11 @@ def send(text):
         headers={"Authorization": f"Bot {tok}",
                  "Content-Type": "application/json",
                  "User-Agent": "DiscordBot (self_update, 1.0)"})
-    urllib.request.urlopen(req, timeout=15).read()
+    try:
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception:
+        pass  # proxy truncates response body (IncompleteRead ~670B);
+        # message already delivered, do not fail the update for it
 
 def pull():
     if os.path.isdir(os.path.join(ROOT, ".git")):
@@ -33,10 +37,17 @@ def pull():
         f"https://api.github.com/repos/{REPO}/commits/main",
         headers={"Accept": "application/vnd.github+json",
                  "User-Agent": "self_update"})
-    sha = json.load(urllib.request.urlopen(req, timeout=15))["sha"]
-    data = urllib.request.urlopen(
-        f"https://codeload.github.com/{REPO}/tar.gz/{sha}",
-        timeout=60).read()
+    sha = data = None
+    for _ in range(3):
+        try:
+            sha = json.load(urllib.request.urlopen(req, timeout=15))["sha"]
+            data = urllib.request.urlopen(
+                f"https://codeload.github.com/{REPO}/tar.gz/{sha}",
+                timeout=60).read()
+            break
+        except Exception:
+            if _ == 2:
+                raise
     with tarfile.open(fileobj=io.BytesIO(data)) as tf:
         for m in tf.getmembers():
             parts = m.name.split("/", 1)
