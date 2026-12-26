@@ -38,6 +38,18 @@ PENDING = os.path.join(STATE, "pending.jsonl")
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
 INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15)
 # GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
+# GUILD_PRESENCES (1<<8) is privileged: only add it when config sets
+# "presence_intent": true AND the Developer Portal toggle is on,
+# otherwise the gateway closes with 4014. Selence uses it to see
+# everyone's online status (owner, 2026-12-26).
+def _intents():
+    try:
+        cfg = json.load(open(os.path.join(ROOT, "config.json")))
+        if cfg.get("presence_intent"):
+            return INTENTS | (1 << 8)
+    except Exception:
+        pass
+    return INTENTS
 OWNER_ID = "740105778232295485"  # danielheart
 # Update-notice channel: messages there from owner/Selence wake every
 # agent to upgrade, no @ needed. Set in config.json "update_channel_id".
@@ -235,6 +247,23 @@ def bid_on_task(task_id, message_id=None):
                   flush=True)
         threading.Thread(target=_assign, daemon=True).start()
 
+def save_presence(user_id, status, username=None):
+    path = os.path.join(STATE, "presence.json")
+    try:
+        data = json.load(open(path)) if os.path.exists(path) else {}
+    except Exception:
+        data = {}
+    entry = data.get(user_id, {})
+    entry.update({"status": status, "ts": int(time.time())})
+    if username:
+        entry["username"] = username
+    data[user_id] = entry
+    os.makedirs(STATE, exist_ok=True)
+    tmp = path + ".tmp"
+    json.dump(data, open(tmp, "w"), ensure_ascii=False)
+    os.replace(tmp, path)
+
+
 def record(event):
     """Queue for the agent, once per message_id (item 2): gateway
     replays and catch-up polls of an already-queued message drop."""
@@ -311,7 +340,7 @@ async def run():
                         "token": tok, "session_id": session_id, "seq": seq}}))
                 else:
                     await ws.send(json.dumps({"op": 2, "d": {
-                        "token": tok, "intents": INTENTS,
+                        "token": tok, "intents": _intents(),
                         "properties": {"os": "linux", "browser": "discord-agent",
                                        "device": "discord-agent"},
                         "presence": {"status": "online", "afk": False}}}))
@@ -338,6 +367,18 @@ async def run():
                             backoff = 2
                             print(f"online as {d['user']['username']}", flush=True)
                             catch_up()
+                        elif t == "PRESENCE_UPDATE":
+                            u = d.get("user", {})
+                            if u.get("id"):
+                                save_presence(u["id"], d.get("status", "offline"),
+                                              u.get("username"))
+                        elif t == "GUILD_CREATE":
+                            for p in d.get("presences", []):
+                                u = p.get("user", {})
+                                if u.get("id"):
+                                    save_presence(u["id"],
+                                                  p.get("status", "offline"),
+                                                  u.get("username"))
                         elif t == "RESUMED":
                             print("resumed", flush=True)
                         elif t == "MESSAGE_CREATE":
