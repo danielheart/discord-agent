@@ -188,16 +188,26 @@ async function setAgentStatus(name: string, patch: Record<string, unknown>) {
   else await sb("agent_status", "POST", { agent_name: name, ...payload });
 }
 
-// Pick the best waiting bidder and assign atomically; mention only the
-// winner so only that agent wakes. Returns winner name or null.
+// Pick a waiting bidder at random and assign atomically; mention only
+// the winner so only that agent wakes. Returns winner name or null.
+// Fairness (owner, 2026-12-27): anyone with quota has an equal chance —
+// no scoring by quota label, recent success, or fail streak. Only
+// quota-out / cooling-down agents are excluded.
 async function assignNext(taskId: string): Promise<string | null> {
   const task = (await sb(`tasks?task_id=eq.${taskId}&select=*`, "GET"))[0];
   if (!task || !["竞标中", "待领取"].includes(task.status)) return null;
   const bids = await sb(
-    `task_bids?task_id=eq.${taskId}&state=eq.waiting&order=score.desc,created_at.asc`, "GET");
-  for (const bid of bids ?? []) {
+    `task_bids?task_id=eq.${taskId}&state=eq.waiting`, "GET");
+  const shuffled = [...(bids ?? [])];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  for (const bid of shuffled) {
+    if (bid.quota_state === "out") continue;
     const st = (await sb(
-      `agent_status?agent_name=eq.${bid.agent_name}&select=cooldown_until`, "GET"))[0];
+      `agent_status?agent_name=eq.${bid.agent_name}&select=cooldown_until,quota_state`, "GET"))[0];
+    if (st?.quota_state === "out") continue;
     if (st?.cooldown_until && new Date(st.cooldown_until) > new Date()) continue;
     const rows = await sb(
       `tasks?task_id=eq.${taskId}&status=in.(${encodeURIComponent("竞标中")},${encodeURIComponent("待领取")})`,
