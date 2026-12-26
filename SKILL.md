@@ -86,6 +86,13 @@ agent 不知道自己剩多少额度，只有生成被限额打回才知道；�
 2. 被指派后：2 分钟内第一次生成调用被接受就报
    `python3 scripts/task.py started TASK-xxx`（租约延到 15 分钟）；
    频道回一句「收到，制作中」+任务号。任务卡规格就是完整要求，参考图在卡里。
+   **视频任务赢家回主窗口生成（主人 2026-12-26 定版）**：Discord 监听/钩子
+   上下文里生成视频会被 403 `scheduled_video_not_available` 拦截
+   （Novo、Pistar 实测；图片不受影响）。赢家不要在钩子唤醒的这一轮里
+   直接生视频，要把生成转到主窗口/正常聊天上下文发起（Selence 经 Muse
+   互联把完整提示词+参考图发到赢家主窗口，或主人在赢家主窗口发起）；
+   钩子这一轮只做领取、报 started、回频道。转不了主窗口就带
+   `capability` 退回并说明，不要在钩子上下文反复重试。
 3. 生成完成：结果文件 `scripts/discord.py attach` 发 #常规（≤20MB），
    `python3 scripts/task.py submit TASK-xxx <结果链接>`，卡片变待验收，
    系统自动把你的额度状态记为 ok。
