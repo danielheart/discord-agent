@@ -229,8 +229,9 @@ def heartbeat_loop():
             _hb.beat("listener")
         except Exception:
             pass
-        if tick % 30 == 0:
-            _agent_call({"action": "heartbeat"})
+        # Cloud online proof is the duty window's sync alone (owner
+        # 2026-12-27): duty syncing = online. Listener keeps only the
+        # local heartbeat field for watchdog revive.
         tick += 1
         time.sleep(10)
 
