@@ -66,7 +66,7 @@ def main():
     elif cmd == "activity":
         # Refine what the coordination centre shows, e.g.
         # task.py activity 生成中 TASK-XXX  (task id optional)
-        out = call({"action": "heartbeat", "duty": True,
+        out = call({"action": "heartbeat",
                     "activity": sys.argv[2],
                     "activity_task": sys.argv[3] if len(sys.argv) > 3 else None})
     elif cmd == "board":
