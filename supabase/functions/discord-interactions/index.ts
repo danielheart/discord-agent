@@ -87,14 +87,22 @@ const ACTION_LABEL: Record<string, string> = {
 
 const capName = (s: string) => s ? s[0].toUpperCase() + s.slice(1) : s;
 
+// Return reasons shown in history in plain Chinese (owner, 2026-12-27);
+// unknown codes keep the raw code.
+const REASON_LABEL: Record<string, string> = {
+  quota: "额度耗尽", safety: "安全拦截", tool_error: "工具报错",
+  capability: "能力不足", timeout: "超时", quality: "质量不达标",
+};
+
 // One history line. assign/timeout carry the person in detail (actor is
-// system); return carries "reason: note" in detail, show the reason code.
+// system); return carries "reason: note" in detail, show the reason.
 function eventLine(ev: any): string {
   if (ev.action === "assign") return `${capName(ev.detail ?? "")} 竞标成功`;
   if (ev.action === "timeout") return `${capName(ev.detail ?? "")} 超时换人`;
   const label = ACTION_LABEL[ev.action] ?? ev.action;
   if (ev.action === "return" && ev.detail) {
-    return `${capName(ev.actor_name)} ${label}（${String(ev.detail).split(":")[0]}）`;
+    const code = String(ev.detail).split(":")[0].trim();
+    return `${capName(ev.actor_name)} ${label}（${REASON_LABEL[code] ?? code}）`;
   }
   return `${capName(ev.actor_name)} ${label}`;
 }
