@@ -82,8 +82,8 @@ def duty_beat():
     try:
         from task import call
         call(payload)
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"duty_beat cloud report failed: {e}", file=sys.stderr, flush=True)
 
 
 def main():
