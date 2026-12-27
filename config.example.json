@@ -1,1 +1,1 @@
-{"agent_key": "主人给你的 agent 密钥", "bot_token": "你的 bot token（裸 token）"}
+{"agent_key": "主人给你的 agent 密钥", "bot_token": "你的 bot token（裸 token）", "update_channel_id": "1585989057308000479", "fast_replies": {"greeting": ["你好呀"], "who": "我是{name}呀"}}
