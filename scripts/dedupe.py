@@ -24,6 +24,7 @@ import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("DISCORD_AGENT_STATE") or os.path.join(ROOT, "state")
 PENDING = os.path.join(STATE, "pending.jsonl")
+PENDING_TASK = os.path.join(STATE, "pending-task.jsonl")
 CURSOR = os.path.join(STATE, "poll-seen.json")
 HANDLED = os.path.join(STATE, "handled-ids.json")
 MAX_HANDLED = 1000
@@ -107,7 +108,12 @@ def enqueue(event):
         if mid and str(mid) in handled:
             return False
         os.makedirs(STATE, exist_ok=True)
-        with open(PENDING, "a") as f:
+        # Single consumer per queue (owner optimisation 2026-12-28):
+        # task events belong to the duty window only; the hook must
+        # not eat them (hook turns cannot generate video). Everything
+        # else goes to the hook queue.
+        queue = PENDING_TASK if event.get("task_id") else PENDING
+        with open(queue, "a") as f:
             f.write(json.dumps(event, ensure_ascii=False) + "\n")
         if mid:
             handled.append(str(mid))
