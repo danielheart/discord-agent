@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import dedupe  # noqa: E402  shared cursor/handled marks (items 1+2)
 STATE = os.path.join(ROOT, "state")
 PENDING = os.path.join(STATE, "pending.jsonl")
+PENDING_TASK = os.path.join(STATE, "pending-task.jsonl")
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
 INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15)
 # GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
@@ -183,10 +184,14 @@ def start_typing(tok, channel_id, seconds=180):
             # event): silent handling otherwise leaves "typing..." up
             # for the full cap (owner, 2026-12-27).
             if time.time() - start > 16:
-                try:
-                    if os.path.getsize(PENDING) == 0:
-                        break
-                except OSError:
+                drained = True
+                for q in (PENDING, PENDING_TASK):
+                    try:
+                        if os.path.getsize(q) > 0:
+                            drained = False
+                    except OSError:
+                        pass
+                if drained:
                     break
             rest_typing(tok, channel_id)
             stop.wait(8)
@@ -251,6 +256,18 @@ def _agent_call(payload):
             time.sleep(2)
 
 
+def _read_version():
+    try:
+        v = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+                           capture_output=True, text=True, timeout=5)
+        return v.stdout.strip() if v.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+_VERSION = _read_version()
+
+
 def heartbeat_loop():
     # Local heartbeat file every 10s, Telegram-aligned thresholds
     # (owner 2026-12-26): Watchdog checks every 20s, stale >45s means
@@ -273,14 +290,10 @@ def heartbeat_loop():
         tick += 1
         if tick % 3 == 1:
             payload = {"action": "heartbeat"}
-            try:
-                v = subprocess.run(
-                    ["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
-                    capture_output=True, text=True, timeout=5)
-                if v.returncode == 0 and v.stdout.strip():
-                    payload["version"] = v.stdout.strip()
-            except Exception:
-                pass
+            # Version read once per process, not a git subprocess
+            # every 30s (owner optimisation 2026-12-28).
+            if _VERSION:
+                payload["version"] = _VERSION
             threading.Thread(target=_agent_call, args=(payload,),
                              daemon=True).start()
         time.sleep(10)
