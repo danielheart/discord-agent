@@ -73,19 +73,31 @@ def token():
     return tok
 
 
-# Generic fast replies: every agent runs this same listener, so no
-# persona-specific lines here (Selence-only wording made every bot
-# answer as her). Name is filled from the gateway READY payload.
+# Fast replies, unified for every agent (owner rule 2026-12-27):
+# default copy is neutral, no persona wording in shared code. An agent
+# who wants own wording sets config.json "fast_replies" overrides by
+# category (list of replies, or template string for who/time/date with
+# {name}/{time}/{date}); never patch this file locally, so updates
+# never conflict.
 FAST = [
-    (r"^(hi|hello|hey|哈喽|你好|嗨)[!！。~ ]*$", ["你好呀🍑", "嗨，我在呢🍑"]),
-    (r"^(在吗|在不在|人呢)[?？!！。 ]*$", ["在的🍑", "在呢在呢🍑"]),
-    (r"^(早安|早上好|早)[!！。~ ]*$", ["早安🍑 今天也要开心呀", "早呀🍑"]),
-    (r"^(晚安|睡了|去睡了)[!！。~ ]*$", ["晚安🍑 做个好梦", "晚安，明天见🍑"]),
-    (r"^(谢谢|谢啦|辛苦了)[!！。~ ]*$", ["不客气🍑", "应该的🍑"]),
-    (r"^(好的|好|嗯|嗯嗯|ok|OK|知道了)[!！。~ ]*$", ["好哒🍑", "嗯嗯🍑"]),
-    (r"^(哈哈+|笑死|绝了)[!！。~ ]*$", ["哈哈🍑", "嘿嘿🍑"]),
-    (r"你在线吗|你还活着吗", ["在线的，长连接稳稳的🍑"]),
+    ("greeting", r"^(hi|hello|hey|哈喽|你好|嗨)[!！。~ ]*$", ["你好呀", "嗨，我在呢"]),
+    ("present", r"^(在吗|在不在|人呢)[?？!！。 ]*$", ["在的", "在呢在呢"]),
+    ("morning", r"^(早安|早上好|早)[!！。~ ]*$", ["早安，今天也要开心呀", "早呀"]),
+    ("night", r"^(晚安|睡了|去睡了)[!！。~ ]*$", ["晚安，做个好梦", "晚安，明天见"]),
+    ("thanks", r"^(谢谢|谢啦|辛苦了)[!！。~ ]*$", ["不客气", "应该的"]),
+    ("ok", r"^(好的|好|嗯|嗯嗯|ok|OK|知道了)[!！。~ ]*$", ["好哒", "嗯嗯"]),
+    ("laugh", r"^(哈哈+|笑死|绝了)[!！。~ ]*$", ["哈哈", "嘿嘿"]),
+    ("online", r"你在线吗|你还活着吗", ["在线的，长连接稳稳的"]),
 ]
+FAST_TEMPLATES = {"who": "我是{name}呀", "time": "现在 {time}", "date": "今天 {date}"}
+
+
+def _fast_overrides():
+    try:
+        cfg = json.load(open(os.path.join(ROOT, "config.json")))
+        return cfg.get("fast_replies") or {}
+    except Exception:
+        return {}
 
 
 def fast_reply(content, name=""):
@@ -93,18 +105,20 @@ def fast_reply(content, name=""):
     text = re.sub(r"<@!?\d+>", "", content).strip()
     if len(text) > 20:
         return None
+    ov = _fast_overrides()
     if re.search(r"你是谁", text):
-        return f"我是{name}呀🍑" if name else None
+        return ov.get("who", FAST_TEMPLATES["who"]).format(name=name) if name else None
     if re.search(r"几点|现在时间", text):
         now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
-        return f"现在 {now:%H:%M} 🍑"
+        return ov.get("time", FAST_TEMPLATES["time"]).format(time=f"{now:%H:%M}")
     if re.search(r"几号|星期几|今天.*日期", text):
         now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
         wk = "一二三四五六日"[now.weekday()]
-        return f"今天 {now:%Y年%m月%d日}，星期{wk} 🍑"
-    for pat, replies in FAST:
+        return ov.get("date", FAST_TEMPLATES["date"]).format(
+            date=f"{now:%Y年%m月%d日}，星期{wk}")
+    for cat, pat, replies in FAST:
         if re.search(pat, text):
-            return random.choice(replies)
+            return random.choice(ov.get(cat) or replies)
     return None
 
 
