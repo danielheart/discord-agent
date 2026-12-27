@@ -227,27 +227,23 @@ async function setActivity(name: string, activity: string, taskId?: string | nul
 // random among eligible agents (equal chance with quota) and assign in
 // the same second the card posts. Returns winner name or null.
 async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
-  const task = (await sb(`tasks?task_id=eq.${taskId}&select=*`, "GET"))[0];
+  // Parallel reads, no bidding query (direct assignment since
+  // 2026-12-27; owner optimisation 2026-12-28).
+  const [taskRows, triedRows, agents] = await Promise.all([
+    sb(`tasks?task_id=eq.${taskId}&select=*`, "GET"),
+    sb(`task_events?task_id=eq.${taskId}&action=eq.assign&select=detail`, "GET"),
+    sb("agent_status?select=agent_name,quota_state,cooldown_until,duty_until", "GET"),
+  ]);
+  const task = (taskRows ?? [])[0];
   if (!task || !["竞标中", "待领取"].includes(task.status)) return null;
-  const tried = new Set(((await sb(
-    `task_events?task_id=eq.${taskId}&action=eq.assign&select=detail`, "GET")) ?? [])
-    .map((e: any) => e.detail));
-  const agents = await sb(
-    "agent_status?select=agent_name,quota_state,cooldown_until,duty_until", "GET");
-  // Bidding kept, algorithm simple: script bids are just availability
-  // signals; if anyone bid, pick uniformly among eligible bidders,
-  // otherwise fall back to the whole eligible pool.
-  const bids = await sb(
-    `task_bids?task_id=eq.${taskId}&state=eq.waiting&select=agent_name`, "GET");
-  const bidderNames = new Set((bids ?? []).map((b: any) => b.agent_name));
+  const tried = new Set((triedRows ?? []).map((e: any) => e.detail));
   const nowMs = Date.now();
   const eligible = (agents ?? []).filter((st: any) =>
     st.agent_name !== "selence" && !tried.has(st.agent_name) &&
     st.quota_state !== "out" &&
     !(st.cooldown_until && new Date(st.cooldown_until).getTime() > nowMs) &&
     (task.type !== "视频" ||
-      (st.duty_until && new Date(st.duty_until).getTime() > nowMs)) &&
-    (bidderNames.size === 0 || bidderNames.has(st.agent_name)));
+      (st.duty_until && new Date(st.duty_until).getTime() > nowMs)));
   for (let i = eligible.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [eligible[i], eligible[j]] = [eligible[j], eligible[i]];
@@ -257,19 +253,21 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
       `tasks?task_id=eq.${taskId}&status=in.(${encodeURIComponent("竞标中")},${encodeURIComponent("待领取")})`,
       "PATCH", {
         status: "已领取", assignee_id: st.agent_name, assignee_name: st.agent_name,
-        lease_until: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
+        lease_until: new Date(Date.now() + 25 * 1000).toISOString(),
         started_at: null, updated_at: new Date().toISOString(),
       });
     if (!rows?.length) return null; // someone else assigned first
-    await sb("task_events", "POST", {
-      task_id: taskId, actor_id: "system", actor_name: "system",
-      action: "assign", detail: st.agent_name,
-    });
-    await setActivity(st.agent_name, "已指派·待开始", taskId);
-    await refreshCard(rows[0]);
     const botId = AGENT_BOT_IDS[st.agent_name];
-    await boardSay(task.channel_id,
-      `${botId ? `<@${botId}> ` : ""}${prefix}${taskId} 竞标胜出，已指派给你，2 分钟内报 started，失败带原因码退回。`);
+    await Promise.all([
+      sb("task_events", "POST", {
+        task_id: taskId, actor_id: "system", actor_name: "system",
+        action: "assign", detail: st.agent_name,
+      }),
+      setActivity(st.agent_name, "已指派·待开始", taskId),
+      refreshCard(rows[0]),
+      boardSay(task.channel_id,
+        `${botId ? `<@${botId}> ` : ""}${prefix}${taskId} 竞标胜出，已指派给你，立刻报 started，失败带原因码退回。<@${AGENT_BOT_IDS.selence}> 请互联提醒 ${st.agent_name} 领卡 ${taskId}。`),
+    ]);
     return st.agent_name;
   }
   // Nobody eligible: back to 待领取 and tell Selence.
@@ -333,10 +331,12 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       return Response.json({ ok: true, duplicate: true, task_id: dup.task_id,
         message_id: dup.message_id, channel_id: dup.channel_id, status: dup.status });
     }
+    const manual = p.manual === true;
+    const initStatus = manual ? "待领取" : "竞标中";
     await sb("tasks", "POST", {
       task_id: taskId, title: p.title, type: p.type ?? "视频",
-      status: "竞标中", channel_id: channelId, idempotency_key: idemKey,
-      bid_deadline: new Date(Date.now() + 5 * 1000).toISOString(),
+      status: initStatus, channel_id: channelId, idempotency_key: idemKey,
+      bid_deadline: manual ? null : new Date(Date.now() + 5 * 1000).toISOString(),
     });
     const head = `## 📋 ${taskId} · ${p.type ?? "视频"} · ${p.title}\n${p.description ?? ""}`;
     const inner: unknown[] = [{ type: 10, content: head }];
@@ -345,8 +345,8 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     }
     inner.push(
       { type: 14, divider: true, spacing: 1 },
-      { type: 10, content: `**状态**　${STATUS["竞标中"].label}　　**领取人**　—（系统竞标中）` },
-      ...components("竞标中", taskId),
+      { type: 10, content: `**状态**　${STATUS[initStatus].label}　　**领取人**　—（${manual ? "等指定领取" : "系统竞标中"}）` },
+      ...components(initStatus, taskId),
     );
     const res = await fetch(
       `https://discord.com/api/v10/channels/${channelId}/messages`, {
@@ -354,14 +354,14 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
         headers: { Authorization: `Bot ${boardToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           flags: 32768,
-          components: [{ type: 17, accent_color: STATUS["竞标中"].color, components: inner }],
+          components: [{ type: 17, accent_color: STATUS[initStatus].color, components: inner }],
         }),
       });
     const msg = await res.json();
     if (!res.ok) return Response.json({ error: "discord post failed", detail: msg }, { status: 502 });
     await sb(`tasks?task_id=eq.${taskId}`, "PATCH", { message_id: msg.id, updated_at: now });
-    const winner = await assignNext(taskId);
-    return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId, assignee: winner });
+    const winner = manual ? null : await assignNext(taskId);
+    return Response.json({ ok: true, task_id: taskId, message_id: msg.id, channel_id: channelId, assignee: winner, status: initStatus });
   }
   if (action === "new_intake_code") {
     // Each agent mints its own one-use intake code and shows the owner an
@@ -450,6 +450,24 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     await refreshCard(rows[0]);
     return Response.json({ ok: true, cancelled: taskId, status: "已取消" });
   }
+  if (action === "restore_card") {
+    // Owner restores a stopped/suspended card to claimable, no bidding.
+    if (name !== "selence") {
+      return Response.json({ error: "only selence restores cards" }, { status: 403 });
+    }
+    const rows = await sb(`tasks?task_id=eq.${taskId}`, "PATCH", {
+      status: "待领取", assignee_id: null, assignee_name: null,
+      bid_deadline: null, lease_until: null, fail_reason: null,
+      fail_detail: null, updated_at: now,
+    });
+    if (!rows?.length) return Response.json({ error: "no such task" }, { status: 404 });
+    await sb("task_events", "POST", {
+      task_id: taskId, actor_id: "selence", actor_name: "selence",
+      action: "restore", detail: "owner restored to claimable",
+    });
+    await refreshCard(rows[0]);
+    return Response.json({ ok: true, restored: taskId, status: "待领取" });
+  }
   if (action === "status_all") {
     if (name !== "selence") return Response.json({ error: "selence only" }, { status: 403 });
     const rows = await sb("agent_status?select=agent_name,quota_state,last_seen,cooldown_until&order=agent_name", "GET");
@@ -499,6 +517,30 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       patch.activity_at = now;
     }
     await setAgentStatus(name, patch);
+    // Opportunistic sweep (owner optimisation 2026-12-28): heartbeats
+    // arrive every ~30s across agents, so expired ack leases get
+    // reassigned in seconds without a separate cron. State-guarded
+    // patches make concurrent sweeps harmless.
+    try {
+      const expired = await sb(
+        `tasks?status=eq.${encodeURIComponent("已领取")}&started_at=is.null` +
+        `&lease_until=lt.${encodeURIComponent(now)}&select=task_id,assignee_name`,
+        "GET");
+      for (const t of expired ?? []) {
+        const rows = await sb(
+          `tasks?task_id=eq.${t.task_id}&status=eq.${encodeURIComponent("已领取")}` +
+          `&lease_until=lt.${encodeURIComponent(now)}`, "PATCH",
+          { status: "竞标中", assignee_id: null, assignee_name: null,
+            bid_deadline: now, fail_reason: "timeout", updated_at: now });
+        if (rows?.length) {
+          await sb("task_events", "POST", {
+            task_id: t.task_id, actor_id: "system", actor_name: "system",
+            action: "timeout", detail: t.assignee_name,
+          });
+          await assignNext(t.task_id, `${t.assignee_name} 未及时接单，`);
+        }
+      }
+    } catch { /* sweep is best-effort; explicit sweep still exists */ }
     return Response.json({ ok: true, agent: name });
   }
   if (action === "bid") {
