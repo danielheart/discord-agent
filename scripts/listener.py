@@ -176,8 +176,18 @@ def start_typing(tok, channel_id, seconds=180):
         _typing_stops[channel_id] = stop
 
     def loop():
-        end = time.time() + seconds
+        start = time.time()
+        end = start + seconds
         while not stop.is_set() and time.time() < end:
+            # Stop once the pending queue is drained (agent claimed the
+            # event): silent handling otherwise leaves "typing..." up
+            # for the full cap (owner, 2026-12-27).
+            if time.time() - start > 16:
+                try:
+                    if os.path.getsize(PENDING) == 0:
+                        break
+                except OSError:
+                    break
             rest_typing(tok, channel_id)
             stop.wait(8)
 
