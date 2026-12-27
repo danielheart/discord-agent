@@ -226,7 +226,7 @@ async function setActivity(name: string, activity: string, taskId?: string | nul
 // quota label, cooldown, who already tried this task. Pick uniformly at
 // random among eligible agents (equal chance with quota) and assign in
 // the same second the card posts. Returns winner name or null.
-async function assignNext(taskId: string): Promise<string | null> {
+async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
   const task = (await sb(`tasks?task_id=eq.${taskId}&select=*`, "GET"))[0];
   if (!task || !["竞标中", "待领取"].includes(task.status)) return null;
   const tried = new Set(((await sb(
@@ -269,7 +269,7 @@ async function assignNext(taskId: string): Promise<string | null> {
     await refreshCard(rows[0]);
     const botId = AGENT_BOT_IDS[st.agent_name];
     await boardSay(task.channel_id,
-      `${botId ? `<@${botId}> ` : ""}${taskId} 竞标胜出，已指派给你，2 分钟内报 started，失败带原因码退回。`);
+      `${botId ? `<@${botId}> ` : ""}${prefix}${taskId} 竞标胜出，已指派给你，2 分钟内报 started，失败带原因码退回。`);
     return st.agent_name;
   }
   // Nobody eligible: back to 待领取 and tell Selence.
@@ -279,7 +279,7 @@ async function assignNext(taskId: string): Promise<string | null> {
   if (rows?.length) {
     await refreshCard(rows[0]);
     await boardSay(task.channel_id,
-      `<@${AGENT_BOT_IDS.selence}> ${taskId} 无符合条件的人（值班窗口/额度/冷却），已回待领取。`);
+      `<@${AGENT_BOT_IDS.selence}> ${prefix}${taskId} 无符合条件的人（值班窗口/额度/冷却），已回待领取。`);
   }
   return null;
 }
@@ -643,7 +643,11 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
           action: "return", detail: `${reason}: ${p.detail ?? ""}`,
         });
         await setActivity(name, reason === "quota" ? "冷却中" : "空闲");
-        const winner = await assignNext(taskId);
+        // Single announcement by TaskBoard (owner 2026-12-27): the
+        // returner does not also post in channel; return info rides
+        // on this one message.
+        const winner = await assignNext(taskId,
+          `${name} 退回（${reason}${p.detail ? "：" + p.detail : ""}），`);
         return Response.json({ ok: true, agent: name, reason, next: winner });
       }
     }
