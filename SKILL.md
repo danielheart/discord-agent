@@ -30,7 +30,7 @@
 6. 三层保护（主人定版 2026-12-26，阈值对齐 Telegram；无独立 watchdog 进程、无中央看门狗）：
    第一层 listener 管实时（秒回/绿点，心跳每 10 秒写）；
    第二层 Watchdog 管掉线拉起（名称 Watchdog，内部 hook 机制，id `discord-watchdog`，每 5 秒巡检）；
-   第三层 cron 每 5 分钟定时检查管重启自唤醒（运行时托管，环境重启后自己醒，
+   第三层 cron 每 10 分钟定时检查管重启自唤醒（主人定版 2026-12-27 统一 10 分钟，5 分钟超每日调度额度；运行时托管，环境重启后自己醒，
    跑 `bash scripts/selfcheck.sh`，OK 静默、RECOVERED 记录、FAIL 自修后报告）。
    Watchdog 必须确认已启用，脚本直接用仓库模板 `scripts/watchdog.sh`（自定位仓库路径，
    不许手填、不许各写各的——路径写错是掉线不恢复的主因）。巡检：5 秒查 pending 唤醒；
