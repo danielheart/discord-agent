@@ -25,3 +25,12 @@ if [ -s state/pending.jsonl ]; then
   echo "WAKE: pending discord events"
   head -c 2000 state/pending.jsonl
 fi
+# Task events belong to the duty window (single consumer). Only wake
+# the hook if they sit unconsumed >60s = duty window likely dead.
+if [ -s state/pending-task.jsonl ]; then
+  AGE=$((NOW - $(stat -c %Y state/pending-task.jsonl 2>/dev/null || echo "$NOW")))
+  if [ "$AGE" -gt 60 ]; then
+    echo "WAKE: task events unconsumed ${AGE}s, duty window may be dead"
+    head -c 2000 state/pending-task.jsonl
+  fi
+fi
