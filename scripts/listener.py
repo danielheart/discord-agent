@@ -198,14 +198,21 @@ def download_attachments(d):
     for a in d.get("attachments", []):
         name = f"{a.get('id')}-{a.get('filename', 'file')}"
         path = os.path.join(media, name)
-        if not os.path.exists(path):
+        if not os.path.exists(path) or os.path.getsize(path) == 0:
             os.makedirs(media, exist_ok=True)
+            # curl with resume/retry: urllib through the egress proxy
+            # truncates CDN downloads (IncompleteRead, owner DM voice
+            # 2026-12-27). Verify size when Discord reports it.
             try:
-                req = urllib.request.Request(a["url"], headers={
-                    "User-Agent": "DiscordBot (https://discord.com, 1.0)"})
-                with urllib.request.urlopen(req, timeout=60) as r, \
-                        open(path, "wb") as f:
-                    f.write(r.read())
+                subprocess.run(
+                    ["curl", "-sL", "--retry", "5", "-C", "-",
+                     "-A", "DiscordBot (https://discord.com, 1.0)",
+                     "-o", path, a["url"]],
+                    check=True, capture_output=True, timeout=120)
+                want = a.get("size")
+                if want and os.path.getsize(path) != want:
+                    raise IOError(
+                        f"size {os.path.getsize(path)} != {want}")
             except Exception as e:
                 print(f"attachment download failed: {e}", flush=True)
                 continue
@@ -215,18 +222,23 @@ def download_attachments(d):
 
 
 def _agent_call(payload):
-    try:
-        cfg = json.load(open(os.path.join(ROOT, "config.json")))
-        req = urllib.request.Request(
-            "https://jirokbskgflcwtyidpkz.supabase.co/functions/v1/discord-interactions",
-            data=json.dumps(payload).encode(), method="POST")
-        req.add_header("Content-Type", "application/json")
-        req.add_header("x-agent-key", cfg.get("agent_key", ""))
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read())
-    except Exception as e:
-        print(f"agent call failed: {e}", flush=True)
-        return {}
+    # 3 attempts, 2s apart: intermittent connection resets otherwise
+    # silently drop cloud heartbeat reports (Milo/Selence, 2026-12-27).
+    for attempt in range(3):
+        try:
+            cfg = json.load(open(os.path.join(ROOT, "config.json")))
+            req = urllib.request.Request(
+                "https://jirokbskgflcwtyidpkz.supabase.co/functions/v1/discord-interactions",
+                data=json.dumps(payload).encode(), method="POST")
+            req.add_header("Content-Type", "application/json")
+            req.add_header("x-agent-key", cfg.get("agent_key", ""))
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read())
+        except Exception as e:
+            if attempt == 2:
+                print(f"agent call failed after 3 attempts: {e}", flush=True)
+                return {}
+            time.sleep(2)
 
 
 def heartbeat_loop():
@@ -294,8 +306,66 @@ def record(event):
 
 def record_with_media(event, d):
     event["media_paths"] = download_attachments(d)
+    # DM voice messages (owner, 2026-12-27): transcribe locally so the
+    # duty agent receives the meaning as text, not just an .ogg file.
+    # Guild voice is out of scope for now. Optional dependency: agents
+    # without faster-whisper installed simply skip transcription.
+    if event.get("dm") and event["media_paths"]:
+        texts = []
+        for a, path in zip(d.get("attachments", []), event["media_paths"]):
+            ctype = a.get("content_type") or ""
+            name = (a.get("filename") or "").lower()
+            is_voice = bool(d.get("flags", 0) & 8192) or \
+                ctype.startswith("audio/") or \
+                name.endswith((".ogg", ".mp3", ".m4a", ".wav", ".opus"))
+            if is_voice:
+                t = transcribe_voice(path)
+                if t:
+                    texts.append(t)
+        if texts:
+            joined = " ".join(texts)
+            event["voice_transcript"] = joined
+            event["content"] = (f"[语音转写] {joined}\n"
+                                + event.get("content", "")).strip()
     if not record(event):
         stop_typing(d.get("channel_id"))
+
+
+_voice_model = None
+_voice_lock = threading.Lock()
+
+
+def transcribe_voice(path):
+    """Local faster-whisper (small, int8, zh). Returns text or ''."""
+    global _voice_model
+    try:
+        with _voice_lock:
+            if _voice_model is None:
+                from faster_whisper import WhisperModel
+                _voice_model = WhisperModel(
+                    "small", device="cpu", compute_type="int8",
+                    download_root=os.path.join(STATE, "models"))
+            # Decode via ffmpeg to 16kHz mono float32: avoids PyAV
+            # version incompatibilities with Discord .ogg voice files.
+            import numpy as np
+            raw = subprocess.run(
+                ["ffmpeg", "-v", "quiet", "-i", path, "-ar", "16000",
+                 "-ac", "1", "-f", "f32le", "-"],
+                capture_output=True, timeout=60).stdout
+            audio = np.frombuffer(raw, dtype=np.float32)
+            if audio.size == 0:
+                return ""
+            segments, _info = _voice_model.transcribe(
+                audio, language="zh", vad_filter=True)
+            text = "".join(s.text for s in segments).strip()
+            if not text:  # VAD can clip short/quiet voice notes
+                segments, _info = _voice_model.transcribe(
+                    audio, language="zh", vad_filter=False)
+                text = "".join(s.text for s in segments).strip()
+            return text
+    except Exception as e:
+        print(f"voice transcribe failed: {e}", flush=True)
+        return ""
 
 
 def mark_seen(d):
