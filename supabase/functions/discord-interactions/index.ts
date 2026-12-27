@@ -82,7 +82,22 @@ function components(status: string, taskId: string, expanded = false) {
 
 const ACTION_LABEL: Record<string, string> = {
   claim: "领取", return: "退回", submit: "提交结果", accept: "验收通过", reject: "打回重做",
+  timeout: "超时换人", cancel: "停掉",
 };
+
+const capName = (s: string) => s ? s[0].toUpperCase() + s.slice(1) : s;
+
+// One history line. assign/timeout carry the person in detail (actor is
+// system); return carries "reason: note" in detail, show the reason code.
+function eventLine(ev: any): string {
+  if (ev.action === "assign") return `${capName(ev.detail ?? "")} 竞标成功`;
+  if (ev.action === "timeout") return `${capName(ev.detail ?? "")} 超时换人`;
+  const label = ACTION_LABEL[ev.action] ?? ev.action;
+  if (ev.action === "return" && ev.detail) {
+    return `${capName(ev.actor_name)} ${label}（${String(ev.detail).split(":")[0]}）`;
+  }
+  return `${capName(ev.actor_name)} ${label}`;
+}
 
 // One integrated card (Components V2 container): title/description,
 // reference images, then status + record below the images, then buttons.
@@ -450,7 +465,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     }
     if (part === "events") {
       const events = await sb(
-        "task_events?select=task_id,actor_name,action,created_at&order=id.desc&limit=20",
+        "task_events?select=task_id,actor_name,action,detail,created_at&order=id.desc&limit=20",
         "GET");
       return Response.json({ ok: true, server_time: now, events });
     }
@@ -717,7 +732,7 @@ Deno.serve(async (req) => {
         });
         recordLines = events.length
           ? events.reverse().map((ev: any) =>
-              `${fmt.format(new Date(ev.created_at))} ${ev.actor_name} ${ACTION_LABEL[ev.action] ?? ev.action}`)
+              `${fmt.format(new Date(ev.created_at))} ${eventLine(ev)}`)
           : ["还没有记录"];
       }
       return Response.json({
