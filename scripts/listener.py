@@ -139,6 +139,23 @@ def rest_send(tok, channel_id, content, reply_to=None):
         print(f"fast reply failed: {e}", flush=True)
 
 
+def rest_react(tok, channel_id, message_id, emoji="👌"):
+    """Reaction ack instead of a message (owner, 2026-12-28): the
+    assign notice gets a 👌 from the winner, no channel noise."""
+    import urllib.parse
+    q = urllib.parse.quote(emoji)
+    req = urllib.request.Request(
+        f"https://discord.com/api/v10/channels/{channel_id}"
+        f"/messages/{message_id}/reactions/{q}/@me",
+        data=b"", method="PUT")
+    req.add_header("Authorization", f"Bot {tok}")
+    req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception as e:
+        print(f"react failed: {e}", flush=True)
+
+
 CONFIRM = re.compile(
     r"^(收到|好的|好|嗯+|ok|OK|谢谢|谢啦|已更新|已修复|知道了|了解)[!！。~ ]*$")
 
@@ -548,15 +565,16 @@ async def run():
                                 continue
                             if task or mentioned or is_dm or is_update:
                                 is_bot = bool(author.get("bot"))
-                                # Assign notice @winner: script started ack
-                                # in seconds, model wakes for the work and
-                                # must not repeat the ack.
+                                # Assign notice @winner: script 👌
+                                # reaction ack in seconds, no ack
+                                # message (owner, 2026-12-28). Model
+                                # wakes for the work, must not repeat.
                                 if task and mentioned and "已指派给你" in blob \
                                         and dedupe.claim(d.get("id") + ":ack"):
                                     threading.Thread(
-                                        target=rest_send,
+                                        target=rest_react,
                                         args=(tok, d.get("channel_id"),
-                                              f"收到，制作中 {task.group(0)}"),
+                                              d.get("id")),
                                         daemon=True).start()
                                 # Pure confirmations never get a reply, even
                                 # when they @ us (confirmation-loop guard).
