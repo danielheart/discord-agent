@@ -55,7 +55,7 @@ def main():
         out = call({"action": cmd, "task_id": sys.argv[2]})
     elif cmd == "return":
         # Reason code required: quota|safety|tool_error|timeout|quality|capability
-        # quota cools the agent down 6h; safety suspends the task for prompt
+        # quota cools the agent down 24h; safety suspends the task for prompt
         # revision without cooling the agent or burning standby bidders.
         out = call({"action": "return", "task_id": sys.argv[2],
                     "reason": sys.argv[3] if len(sys.argv) > 3 else "tool_error",
