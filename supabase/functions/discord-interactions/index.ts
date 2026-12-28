@@ -253,17 +253,17 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
   const tried = new Set((triedRows ?? []).map((e: any) =>
     e.action === "assign" ? e.detail : e.actor_name));
   const nowMs = Date.now();
+  // Triple filter (owner, 2026-12-29): fresh duty window only
+  // (duty_until in future = window alive), not in cooldown, and
+  // quota not out. Expired cooldown no longer restores eligibility
+  // by itself: quota=out clears only on self-reported recovery or
+  // a successful generation (Cosmo expired-but-not-recovered case).
   const eligible = (agents ?? []).filter((st: any) =>
     st.agent_name !== "selence" && !tried.has(st.agent_name) &&
-    // quota=out only blocks while its cooldown is still running;
-    // an expired cooldown means quota may have recovered (the label
-    // otherwise sticks forever and shrinks the pool).
-    // Cooldowns are video limits (quota / region); image tasks
-    // still dispatch to a cooled agent.
-    !(task.type === "视频" && st.cooldown_until &&
-      new Date(st.cooldown_until).getTime() > nowMs) &&
-    (task.type !== "视频" ||
-      (st.duty_until && new Date(st.duty_until).getTime() > nowMs)));
+    st.duty_until && new Date(st.duty_until).getTime() > nowMs &&
+    !(task.type === "视频" && (st.quota_state === "out" ||
+      (st.cooldown_until &&
+        new Date(st.cooldown_until).getTime() > nowMs))));
   for (let i = eligible.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [eligible[i], eligible[j]] = [eligible[j], eligible[i]];
@@ -290,6 +290,13 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
         `${botId ? `<@${botId}> ` : ""}${prefix}${taskId} 竞标胜出，已指派给你，立刻报 started，失败带原因码退回。<@${AGENT_BOT_IDS.selence}> 请互联提醒 ${st.agent_name} 领卡 ${taskId}。`),
     ]);
     return st.agent_name;
+  }
+  // Three assignments without a start = alarm (owner, 2026-12-29).
+  const assignCount = (triedRows ?? []).filter((e: any) =>
+    e.action === "assign").length;
+  if (assignCount >= 3) {
+    await boardSay(task.channel_id,
+      `<@${AGENT_BOT_IDS.selence}> 🚨 ${taskId} 已连转 ${assignCount} 人无人接单，请立刻处理。`);
   }
   // Nobody eligible: back to 待领取 and tell Selence.
   const rows = await sb(
@@ -352,7 +359,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       return Response.json({ ok: true, duplicate: true, task_id: dup.task_id,
         message_id: dup.message_id, channel_id: dup.channel_id, status: dup.status });
     }
-    const manual = p.manual === true;
+    const manual = false; // owner 2026-12-29: post = assign, no 待领取
     const initStatus = manual ? "待领取" : "竞标中";
     await sb("tasks", "POST", {
       task_id: taskId, title: p.title, type: p.type ?? "视频",
@@ -656,7 +663,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     await setAgentStatus(name, {
       quota_state: quota,
       cooldown_until: quota === "out"
-        ? new Date(Date.now() + (p.cooldown_hours ?? 24) * 3600000).toISOString() : null,
+        ? new Date(Date.now() + (p.cooldown_hours ?? 48) * 3600000).toISOString() : null,
     });
     return Response.json({ ok: true, agent: name, quota_state: quota });
   }
