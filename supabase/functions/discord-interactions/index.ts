@@ -226,6 +226,17 @@ async function setActivity(name: string, activity: string, taskId?: string | nul
 // quota label, cooldown, who already tried this task. Pick uniformly at
 // random among eligible agents (equal chance with quota) and assign in
 // the same second the card posts. Returns winner name or null.
+// Clear stale activity of everyone else still pointing at this task
+// (owner, 2026-12-28): reassignment/manual claim used to leave the
+// previous assignee showing 已指派/制作中, so the coordination centre
+// seated idle people at workstations. Workstation = tasks 已领取.
+async function clearStaleActivity(taskId: string, exceptName: string) {
+  const rows = await sb(
+    `agent_status?activity_task=eq.${taskId}&agent_name=neq.${exceptName}&select=agent_name`,
+    "GET");
+  for (const r of rows ?? []) await setActivity(r.agent_name, "空闲");
+}
+
 async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
   // Parallel reads, no bidding query (direct assignment since
   // 2026-12-27; owner optimisation 2026-12-28).
@@ -273,6 +284,7 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
         action: "assign", detail: st.agent_name,
       }),
       setActivity(st.agent_name, "已指派·待开始", taskId),
+      clearStaleActivity(taskId, st.agent_name),
       refreshCard(rows[0]),
       boardSay(task.channel_id,
         `${botId ? `<@${botId}> ` : ""}${prefix}${taskId} 竞标胜出，已指派给你，立刻报 started，失败带原因码退回。<@${AGENT_BOT_IDS.selence}> 请互联提醒 ${st.agent_name} 领卡 ${taskId}。`),
@@ -498,6 +510,39 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
         "GET");
       return Response.json({ ok: true, server_time: now, tasks });
     }
+    if (part === "stats") {
+      // Per-agent performance (owner, 2026-12-28): completed count +
+      // video/task names, returns/failures with reasons, and a score.
+      // Score = 完成率*70 + min(完成数,10)/10*30; no attempts = null.
+      const ev = await sb(
+        "task_events?action=in.(submit,return)&select=task_id,actor_name,action,detail,created_at&order=id.desc&limit=500",
+        "GET");
+      const tk = await sb("tasks?select=task_id,title&limit=500", "GET");
+      const title: Record<string, string> = {};
+      for (const t of tk ?? []) title[t.task_id] = t.title;
+      const by: Record<string, any> = {};
+      for (const e of ev ?? []) {
+        if (!e.actor_name || e.actor_name === "system") continue;
+        const a = by[e.actor_name] ??= { agent_name: e.actor_name, done: 0,
+          returned: 0, videos: [], failures: [] };
+        if (e.action === "submit") {
+          a.done++;
+          a.videos.push({ task_id: e.task_id, title: title[e.task_id] ?? e.task_id,
+            at: e.created_at });
+        } else {
+          a.returned++;
+          a.failures.push({ task_id: e.task_id, title: title[e.task_id] ?? e.task_id,
+            reason: e.detail, at: e.created_at });
+        }
+      }
+      const stats = Object.values(by).map((a: any) => ({
+        ...a,
+        score: (a.done + a.returned) === 0 ? null
+          : Math.round(a.done / (a.done + a.returned) * 70 +
+              Math.min(a.done, 10) / 10 * 30),
+      }));
+      return Response.json({ ok: true, server_time: now, stats });
+    }
     if (part === "events") {
       const events = await sb(
         "task_events?select=task_id,actor_name,action,detail,created_at&order=id.desc&limit=20",
@@ -507,6 +552,19 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     const agents = await sb(
       "agent_status?select=agent_name,quota_state,cooldown_until,last_seen,duty_until,activity,activity_task,activity_at,version_head&order=agent_name",
       "GET");
+    // Self-heal stale activity (owner, 2026-12-28): activity pointing
+    // at a task not currently 已领取 by that agent is shown 空闲 and
+    // cleared, so the board never seats idle people at workstations.
+    const claimed = await sb(
+      `tasks?status=eq.${enc("已领取")}&select=task_id,assignee_name`, "GET");
+    const mine = new Set((claimed ?? []).map((t: any) =>
+      `${t.assignee_name}:${t.task_id}`));
+    for (const a of agents ?? []) {
+      if (a.activity_task && !mine.has(`${a.agent_name}:${a.activity_task}`)) {
+        a.activity = "空闲"; a.activity_task = null;
+        setActivity(a.agent_name, "空闲").catch(() => {});
+      }
+    }
     return Response.json({ ok: true, server_time: now, agents });
   }
   if (name === "board") {
@@ -746,7 +804,8 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       activity: "空闲", activity_task: null, activity_at: now,
     });
   }
-  if (action === "claim") await setActivity(name, "制作中", taskId);
+  if (action === "claim") { await setActivity(name, "制作中", taskId); await clearStaleActivity(taskId, name); }
+  if (action === "submit") await clearStaleActivity(taskId, name);
   await sb("task_events", "POST", {
     task_id: taskId, actor_id: name, actor_name: name, action,
     detail: resultUrl || task.status,
