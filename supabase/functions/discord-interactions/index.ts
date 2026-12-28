@@ -682,7 +682,17 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       }
     } else {
       if (reason === "capability" &&
-          String(p.detail ?? "").includes("video_not_available")) {
+          String(p.detail ?? "").includes("scheduled_video_not_available")) {
+        // Duty/hook-context generation blocked (Pico MENG12/13 same
+        // day): cool video dispatch 24h, image tasks unaffected.
+        await setAgentStatus(name, {
+          last_fail_at: now,
+          cooldown_until: new Date(Date.now() + 24 * 3600000).toISOString(),
+        });
+      }
+      if (reason === "capability" &&
+          String(p.detail ?? "").includes("video_not_available") &&
+          !String(p.detail ?? "").includes("scheduled_video_not_available")) {
         // Persistent account-region restriction (Ada, verified
         // 2026-12-24..28): cool video dispatch for 7 days instead
         // of looping the same card back. Image tasks unaffected
