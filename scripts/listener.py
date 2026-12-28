@@ -576,6 +576,17 @@ async def run():
                                         args=(tok, d.get("channel_id"),
                                               d.get("id")),
                                         daemon=True).start()
+                                    # Script reports started at once:
+                                    # the 25s ack lease cannot wait for
+                                    # the model to wake (2026-12-28
+                                    # MENG12 chain timed out on text
+                                    # acks). Lease extends to 15min;
+                                    # quota/safety returns still apply.
+                                    threading.Thread(
+                                        target=_agent_call,
+                                        args=({"action": "started",
+                                               "task_id": task.group(0)},),
+                                        daemon=True).start()
                                 # Pure confirmations never get a reply, even
                                 # when they @ us (confirmation-loop guard).
                                 if not task and is_confirm(content):
