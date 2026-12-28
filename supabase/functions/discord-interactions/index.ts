@@ -231,12 +231,16 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
   // 2026-12-27; owner optimisation 2026-12-28).
   const [taskRows, triedRows, agents] = await Promise.all([
     sb(`tasks?task_id=eq.${taskId}&select=*`, "GET"),
-    sb(`task_events?task_id=eq.${taskId}&action=eq.assign&select=detail`, "GET"),
+    // Tried = assigned, manually claimed, or returned. Manual claim
+    // (interconnect route) writes no assign event, so assign-only
+    // let returners be re-assigned the same card (Ada MENG13 x3).
+    sb(`task_events?task_id=eq.${taskId}&action=in.(assign,claim,return)&select=action,detail,actor_name`, "GET"),
     sb("agent_status?select=agent_name,quota_state,cooldown_until,duty_until", "GET"),
   ]);
   const task = (taskRows ?? [])[0];
   if (!task || !["竞标中", "待领取"].includes(task.status)) return null;
-  const tried = new Set((triedRows ?? []).map((e: any) => e.detail));
+  const tried = new Set((triedRows ?? []).map((e: any) =>
+    e.action === "assign" ? e.detail : e.actor_name));
   const nowMs = Date.now();
   const eligible = (agents ?? []).filter((st: any) =>
     st.agent_name !== "selence" && !tried.has(st.agent_name) &&
