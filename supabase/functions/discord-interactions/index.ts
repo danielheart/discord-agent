@@ -247,7 +247,7 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
     // quota=out only blocks while its cooldown is still running;
     // an expired cooldown means quota may have recovered (the label
     // otherwise sticks forever and shrinks the pool).
-    !(st.quota_state === "out" && st.cooldown_until &&
+    !(st.cooldown_until &&
       new Date(st.cooldown_until).getTime() > nowMs) &&
     (task.type !== "视频" ||
       (st.duty_until && new Date(st.duty_until).getTime() > nowMs)));
@@ -679,6 +679,18 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
         return Response.json({ ok: true, agent: name, suspended: true, reason });
       }
     } else {
+      if (reason === "capability" &&
+          String(p.detail ?? "").includes("video_not_available")) {
+        // Persistent account-region restriction (Ada, verified
+        // 2026-12-24..28): cool video dispatch for 7 days instead
+        // of looping the same card back. Image tasks unaffected
+        // only if type check added later; cooldown blocks all
+        // dispatch meanwhile, revisit on expiry.
+        await setAgentStatus(name, {
+          last_fail_at: now,
+          cooldown_until: new Date(Date.now() + 7 * 24 * 3600000).toISOString(),
+        });
+      }
       if (reason === "quota") {
         await setAgentStatus(name, {
           quota_state: "out", last_fail_at: now,
