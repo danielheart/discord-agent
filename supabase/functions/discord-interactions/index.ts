@@ -247,7 +247,9 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
     // quota=out only blocks while its cooldown is still running;
     // an expired cooldown means quota may have recovered (the label
     // otherwise sticks forever and shrinks the pool).
-    !(st.cooldown_until &&
+    // Cooldowns are video limits (quota / region); image tasks
+    // still dispatch to a cooled agent.
+    !(task.type === "视频" && st.cooldown_until &&
       new Date(st.cooldown_until).getTime() > nowMs) &&
     (task.type !== "视频" ||
       (st.duty_until && new Date(st.duty_until).getTime() > nowMs)));
