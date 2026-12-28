@@ -167,7 +167,7 @@ async function render(interaction: any, status: string, assignee: string, result
 
 // --- Bidding + quota registry -------------------------------------------
 // Agents cannot know their remaining quota; the system learns from
-// outcomes: success -> ok, quota failure -> out + 6h cooldown, safety
+// outcomes: success -> ok, quota failure -> out + 24h cooldown (weekly video quota, owner 2026-12-28), safety
 // block -> task suspended for prompt revision (agent NOT cooled down,
 // standby NOT burned on the same prompt).
 const AGENT_BOT_IDS: Record<string, string> = {
@@ -592,7 +592,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     await setAgentStatus(name, {
       quota_state: quota,
       cooldown_until: quota === "out"
-        ? new Date(Date.now() + (p.cooldown_hours ?? 6) * 3600000).toISOString() : null,
+        ? new Date(Date.now() + (p.cooldown_hours ?? 24) * 3600000).toISOString() : null,
     });
     return Response.json({ ok: true, agent: name, quota_state: quota });
   }
@@ -678,7 +678,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       if (reason === "quota") {
         await setAgentStatus(name, {
           quota_state: "out", last_fail_at: now,
-          cooldown_until: new Date(Date.now() + 6 * 3600000).toISOString(),
+          cooldown_until: new Date(Date.now() + 24 * 3600000).toISOString(),
         });
       }
       rows = await patch(`assignee_id=eq.${name}&status=eq.${enc("已领取")}`,
