@@ -28,21 +28,26 @@ def agent_key():
 
 
 def call(payload):
+    # curl, not urllib: urllib through the egress proxy truncates
+    # responses (IncompleteRead/Remote-closed, 600+ failures each for
+    # Selence/Ada/Paul by 2026-12-28); curl is the verified bypass,
+    # same as attachment downloads.
+    import subprocess
     for attempt in range(3):
-        req = urllib.request.Request(
-            ENDPOINT, data=json.dumps(payload).encode(), method="POST")
-        req.add_header("Content-Type", "application/json")
-        req.add_header("x-agent-key", agent_key())
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.loads(resp.read())
-        except (ConnectionError, urllib.error.URLError, http.client.HTTPException):
+            out = subprocess.run(
+                ["curl", "-sS", "--max-time", "30", "-X", "POST", ENDPOINT,
+                 "-H", "Content-Type: application/json",
+                 "-H", f"x-agent-key: {agent_key()}",
+                 "--data-binary", json.dumps(payload)],
+                capture_output=True, text=True, timeout=35)
+            if out.returncode == 0 and out.stdout.strip():
+                return json.loads(out.stdout)
+            raise ConnectionError(out.stderr.strip() or "empty response")
+        except Exception:
             if attempt == 2:
                 raise
-            time.sleep(2)  # edge connection resets happen; actions are state-guarded
-        except urllib.error.HTTPError as e:
-            print(e.read().decode("utf-8", "replace"))
-            sys.exit(1)
+            time.sleep(2)  # actions are state-guarded, retry is safe
 
 
 def main():
