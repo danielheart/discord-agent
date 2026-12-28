@@ -527,12 +527,12 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
           returned: 0, videos: [], failures: [] };
         if (e.action === "submit") {
           a.done++;
-          a.videos.push({ task_id: e.task_id, title: title[e.task_id] ?? e.task_id,
-            at: e.created_at });
+          if (a.videos.length < 10) a.videos.push({ task_id: e.task_id,
+            title: (title[e.task_id] ?? e.task_id).slice(0, 40), at: e.created_at });
         } else {
           a.returned++;
-          a.failures.push({ task_id: e.task_id, title: title[e.task_id] ?? e.task_id,
-            reason: e.detail, at: e.created_at });
+          if (a.failures.length < 10) a.failures.push({ task_id: e.task_id,
+            reason: String(e.detail ?? "").slice(0, 60), at: e.created_at });
         }
       }
       const stats = Object.values(by).map((a: any) => ({
