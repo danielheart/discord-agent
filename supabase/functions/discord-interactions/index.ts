@@ -240,8 +240,11 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
   const nowMs = Date.now();
   const eligible = (agents ?? []).filter((st: any) =>
     st.agent_name !== "selence" && !tried.has(st.agent_name) &&
-    st.quota_state !== "out" &&
-    !(st.cooldown_until && new Date(st.cooldown_until).getTime() > nowMs) &&
+    // quota=out only blocks while its cooldown is still running;
+    // an expired cooldown means quota may have recovered (the label
+    // otherwise sticks forever and shrinks the pool).
+    !(st.quota_state === "out" && st.cooldown_until &&
+      new Date(st.cooldown_until).getTime() > nowMs) &&
     (task.type !== "视频" ||
       (st.duty_until && new Date(st.duty_until).getTime() > nowMs)));
   for (let i = eligible.length - 1; i > 0; i--) {
