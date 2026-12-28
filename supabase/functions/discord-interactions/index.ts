@@ -647,8 +647,13 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     sb(`tasks?task_id=eq.${taskId}&${filter}`, "PATCH", { ...payload, updated_at: now });
   let rows: any[] = [];
   if (action === "claim") {
+    // Manual claim locks the card for 15min like started does;
+    // without a fresh lease the heartbeat sweep instantly reassigns
+    // it (Novo MENG12, 2026-12-28).
     rows = await patch(`status=eq.${enc("待领取")}`,
-      { status: "已领取", assignee_id: name, assignee_name: name });
+      { status: "已领取", assignee_id: name, assignee_name: name,
+        started_at: now,
+        lease_until: new Date(Date.now() + 15 * 60 * 1000).toISOString() });
   } else if (action === "return") {
     const p = JSON.parse(body);
     const reason = FAIL_REASONS.includes(p.reason) ? p.reason : "tool_error";
