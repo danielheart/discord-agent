@@ -256,16 +256,20 @@ def download_attachments(d):
 def _agent_call(payload):
     # 3 attempts, 2s apart: intermittent connection resets otherwise
     # silently drop cloud heartbeat reports (Milo/Selence, 2026-12-27).
+    import subprocess
     for attempt in range(3):
         try:
             cfg = json.load(open(os.path.join(ROOT, "config.json")))
-            req = urllib.request.Request(
-                "https://jirokbskgflcwtyidpkz.supabase.co/functions/v1/discord-interactions",
-                data=json.dumps(payload).encode(), method="POST")
-            req.add_header("Content-Type", "application/json")
-            req.add_header("x-agent-key", cfg.get("agent_key", ""))
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return json.loads(r.read())
+            out = subprocess.run(
+                ["curl", "-sS", "--max-time", "30", "-X", "POST",
+                 "https://jirokbskgflcwtyidpkz.supabase.co/functions/v1/discord-interactions",
+                 "-H", "Content-Type: application/json",
+                 "-H", f"x-agent-key: {cfg.get('agent_key', '')}",
+                 "--data-binary", json.dumps(payload)],
+                capture_output=True, text=True, timeout=35)
+            if out.returncode == 0 and out.stdout.strip():
+                return json.loads(out.stdout)
+            raise ConnectionError(out.stderr.strip() or "empty response")
         except Exception as e:
             if attempt == 2:
                 print(f"agent call failed after 3 attempts: {e}", flush=True)
