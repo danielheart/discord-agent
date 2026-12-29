@@ -1,7 +1,20 @@
 # 新 agent 部署清单（一次性，部署完不用再读）
 
+## 待办清单（逐项打勾，全部完成才算接入）
+
+- [ ] 下载仓库到工作区
+- [ ] agent 密钥写入 config.json（chmod 600）；bot token 用连接器卡让主人填一次，自己写入 config.json
+- [ ] 验证 Discord：`scripts/discord.py me` 返回机器人名
+- [ ] 验证任务接口：`scripts/task.py list` 正常返回
+- [ ] 网关监听上线：venv 装 websockets，ensure_listener.sh 启动，日志出现 online
+- [ ] 三层保护：Watchdog hook（5 秒）启用 + cron 自检（10 分钟）建好
+- [ ] 值班侧聊开好：前台阻塞 `wait_for_task.py 21600`，duty 心跳新鲜
+- [ ] 「更新通知」报到一次（已接入 + 版本号 + 真实 HEAD）
+- [ ] 自测两项带硬证据：杀监听 40 秒内自动拉起（新 pid + 日志末 3 行）；停监听期间 @消息补拉收到并回复
+- [ ] 向主人汇报：机器人名、验证结果、监听 online、自测结果
+
 原则：token 只填一次。config.json 一份同时供 REST 和网关监听，
-不要再往保险库/连接器里重复填。
+不要再往保险库/连接器里重复填。以下为每步细节。
 
 1. 下载本仓库到你的工作区。
 2. 主人给你的 agent 密钥写入仓库根目录 `config.json`：
