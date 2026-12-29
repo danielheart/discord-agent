@@ -287,7 +287,7 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
       clearStaleActivity(taskId, st.agent_name),
       refreshCard(rows[0]),
       boardSay(task.channel_id,
-        `${botId ? `<@${botId}> ` : ""}${prefix}${taskId} 竞标胜出，已指派给你，立刻报 started，失败带原因码退回。<@${AGENT_BOT_IDS.selence}> 请互联提醒 ${st.agent_name} 领卡 ${taskId}。`),
+        `${prefix}${taskId} 已指派给 ${st.agent_name[0].toUpperCase()+st.agent_name.slice(1)}，立刻报 started，失败带原因码退回。<@${AGENT_BOT_IDS.selence}> 请互联提醒 ${st.agent_name} 领卡 ${taskId}。`),
     ]);
     return st.agent_name;
   }
