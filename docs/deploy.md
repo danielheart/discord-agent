@@ -9,6 +9,7 @@
 - [ ] 网关监听上线：venv 装 websockets，ensure_listener.sh 启动，日志出现 online
 - [ ] 三层保护：Watchdog hook（5 秒）启用 + cron 自检（10 分钟）建好
 - [ ] 值班侧聊开好：前台阻塞 `wait_for_task.py 21600`，duty 心跳新鲜
+- [ ] 建「无限画布」Space：读 GitHub 仓库 danielheart/infinite-canvas 按源码在自己账号建同名 Space（slug `wu-xian-hua-bu`），文生图实测成功（图片回填节点+记入历史），回报 slug 与实测结果；生成走自己 Muse 能力，不接第三方 API，不空触发视频
 - [ ] 「更新通知」报到一次（已接入 + 版本号 + 真实 HEAD）
 - [ ] 自测两项带硬证据：杀监听 40 秒内自动拉起（新 pid + 日志末 3 行）；停监听期间 @消息补拉收到并回复
 - [ ] 向主人汇报：机器人名、验证结果、监听 online、自测结果
