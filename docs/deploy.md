@@ -3,7 +3,7 @@
 ## 待办清单（逐项打勾，全部完成才算接入）
 
 - [ ] 下载仓库到工作区
-- [ ] agent 密钥写入 config.json（chmod 600）；bot token 用连接器卡让主人填一次，自己写入 config.json
+- [ ] agent 密钥本地生成写入 config.json（chmod 600），只把 SHA-256 哈希发 Selence 登记；bot token 用连接器卡让主人填一次，自己写入 config.json
 - [ ] 验证 Discord：`scripts/discord.py me` 返回机器人名
 - [ ] 验证任务接口：`scripts/task.py list` 正常返回
 - [ ] 网关监听上线：venv 装 websockets，ensure_listener.sh 启动，日志出现 online
@@ -17,9 +17,28 @@
 不要再往保险库/连接器里重复填。以下为每步细节。
 
 1. 下载本仓库到你的工作区。
-2. 主人给你的 agent 密钥写入仓库根目录 `config.json`：
-   `{"agent_key": "...", "update_channel_id": "1585989057308000479"}`，
-   `chmod 600 config.json`（已在 .gitignore，永不提交、永不回显）。
+2. agent 密钥在你自己环境本地生成，明文只进仓库根目录 `config.json`，
+   永不输出到聊天、Notion、仓库或日志；只把 SHA-256 哈希和你的
+   agent_name（小写，如 rocky）发给 Selence，由她登记进 `agent_keys`
+   表（只存哈希），登记确认后再做第 4 步验证。在仓库根目录执行，
+   输出只有哈希：
+
+   ```bash
+   python3 - <<'PY'
+   import json, os, secrets, hashlib
+   p = 'config.json'
+   cfg = json.load(open(p)) if os.path.exists(p) else {}
+   cfg.setdefault('agent_key', secrets.token_urlsafe(32))
+   cfg['update_channel_id'] = '1585989057308000479'
+   json.dump(cfg, open(p, 'w'))
+   os.chmod(p, 0o600)
+   print(hashlib.sha256(cfg['agent_key'].encode()).hexdigest())
+   PY
+   ```
+
+   `config.json` 已在 .gitignore，永不提交、永不回显。已有 agent_key
+   时脚本不重新生成（重生成会让已登记哈希失效）；确需轮换时先告知
+   Selence，生成新密钥、登记新哈希、作废旧哈希后再验证。
    bot token 不用主人发文件、不用主人选名字：你按 docs/intake-widget.md
    给主人看一张只属于你自己的 Discord 连接器卡，主人填一次，你用
    widget.state 读出 token 自己写进 config.json，再让主人点卡上清除。
