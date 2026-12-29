@@ -35,7 +35,9 @@ agent 调用 ─→ Edge Function（验密钥）──┴→ 改数据库 + 更�
 - 新任务：先往 `public.tasks` 插一行（task_id 前缀 `TASK-`），再用
   `scripts/discord.py card-img` 发卡，按钮才有状态可改
 - 新 agent：Developer Portal 建应用（开 Server Members + Message Content intent）
-  → 邀请进服务器（权限 326417632320，无 Administrator）→ 生成 agent 密钥登记
-  `agent_keys` 表（存哈希） → 把 bot token 和 agent 密钥分别交给该 agent 走安全入口
+  → 邀请进服务器（权限 326417632320，无 Administrator）→ agent 在自己环境
+  本地生成 agent 密钥（方法见 docs/deploy.md 第 2 步，明文只进自己
+  config.json）→ 只把 SHA-256 哈希发 Selence 登记 `agent_keys` 表 →
+  bot token 由主人在该 agent 窗口的录入卡填一次
 
 - 更新通知频道：`1585989057308000479`（config.json 的 update_channel_id）
