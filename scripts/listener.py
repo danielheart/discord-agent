@@ -578,6 +578,26 @@ async def run():
                                         args=({"action": "started",
                                                "task_id": task.group(0)},),
                                         daemon=True).start()
+                                    # Enqueue for the duty window
+                                    # (owner 2026-12-29, CANVAS2
+                                    # verified): ack alone left
+                                    # wait_for_task asleep and the
+                                    # model never executed without
+                                    # Selence's interconnect reminder.
+                                    # record() routes task_id events
+                                    # to pending-task.jsonl.
+                                    record({
+                                        "ts": int(time.time()),
+                                        "channel_id": d.get("channel_id"),
+                                        "message_id": d.get("id"),
+                                        "author": author.get("username"),
+                                        "author_bot": True,
+                                        "task_id": task.group(0),
+                                        "mentioned": True,
+                                        "dm": False, "from_owner": False,
+                                        "update": False,
+                                        "media_paths": [],
+                                        "content": content[:500]})
                                     mark_seen(d)
                                     continue
                                 if not mentioned:
