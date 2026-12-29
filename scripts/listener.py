@@ -554,6 +554,37 @@ async def run():
                                         "content": content[:500]})
                                 mark_seen(d)
                                 continue
+                            # Assignment announcement (owner 2026-12-29):
+                            # assignee is named, NOT @-mentioned; only
+                            # Selence is @-mentioned to interconnect-remind.
+                            # Assignee: script 👌+started, no typing, no
+                            # model wake (duty queue drives generation).
+                            # Selence: wake silently, no typing. Others: skip.
+                            assign_m = re.search(
+                                r"已指派给\s*([A-Za-z]+)", blob)
+                            if task and (assign_m or
+                                         ("已指派给你" in blob and mentioned)):
+                                assignee = (assign_m.group(1).lower()
+                                            if assign_m else (my_name or "").lower())
+                                if assignee == (my_name or "").lower() and \
+                                        dedupe.claim(d.get("id") + ":ack"):
+                                    threading.Thread(
+                                        target=rest_react,
+                                        args=(tok, d.get("channel_id"),
+                                              d.get("id")),
+                                        daemon=True).start()
+                                    threading.Thread(
+                                        target=_agent_call,
+                                        args=({"action": "started",
+                                               "task_id": task.group(0)},),
+                                        daemon=True).start()
+                                    mark_seen(d)
+                                    continue
+                                if not mentioned:
+                                    mark_seen(d)
+                                    continue
+                                # Selence reminded: fall through to wake,
+                                # typing suppressed below for bot system msgs.
                             # Selence hosts assignment; system computes the
                             # winner from duty/quota/cooldown/performance
                             # state. Only the @-mentioned winner wakes.
@@ -622,8 +653,9 @@ async def run():
                                 # Bots @self / task / update: no ack message
                                 # (ping-pong guard), but show sustained
                                 # typing while the agent works.
-                                if is_bot or task or is_update:
-                                    start_typing(tok, d.get("channel_id"))
+                                # System/bot/task messages never show
+                                # typing (owner 2026-12-29): handled
+                                # silently, status via 👌 reactions.
                                 threading.Thread(
                                     target=record_with_media,
                                     args=({
