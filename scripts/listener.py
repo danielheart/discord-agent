@@ -156,71 +156,54 @@ def rest_react(tok, channel_id, message_id, emoji="👌"):
         print(f"react failed: {e}", flush=True)
 
 
+# Typing while the agent thinks (owner, 2026-12-30): 👀 is only a
+# receipt, never a substitute for a substantive reply. For a human
+# message that wakes the agent, keep "typing…" lit (Discord expires
+# it after ~10s, so refresh every 8s) until our own reply lands in
+# that channel; 15-min cap so a dead wake cannot hang it forever.
+# Pure confirmations / fast replies / bots never light it.
+_typing_until = {}
+_typing_lock = threading.Lock()
+
+
+def _typing_loop(tok, channel_id):
+    while True:
+        with _typing_lock:
+            if time.time() >= _typing_until.get(channel_id, 0):
+                _typing_until.pop(channel_id, None)
+                return
+        req = urllib.request.Request(
+            f"https://discord.com/api/v10/channels/{channel_id}/typing",
+            data=b"", method="POST")
+        req.add_header("Authorization", f"Bot {tok}")
+        req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
+        try:
+            urllib.request.urlopen(req, timeout=10).read()
+        except Exception as e:
+            print(f"typing failed: {e}", flush=True)
+        time.sleep(8)
+
+
+def start_typing(tok, channel_id):
+    with _typing_lock:
+        running = _typing_until.get(channel_id, 0) > time.time()
+        _typing_until[channel_id] = time.time() + 900
+    if not running:
+        threading.Thread(target=_typing_loop, args=(tok, channel_id),
+                         daemon=True).start()
+
+
+def stop_typing(channel_id):
+    with _typing_lock:
+        _typing_until.pop(channel_id, None)
+
+
 CONFIRM = re.compile(
     r"^(收到|好的|好|嗯+|ok|OK|谢谢|谢啦|已更新|已修复|知道了|了解)[!！。~ ]*$")
 
 
 def is_confirm(content):
     return bool(CONFIRM.match(re.sub(r"<@!?\d+>", "", content).strip()))
-
-
-def rest_typing(tok, channel_id):
-    req = urllib.request.Request(
-        f"https://discord.com/api/v10/channels/{channel_id}/typing",
-        data=b"", method="POST")
-    req.add_header("Authorization", f"Bot {tok}")
-    req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
-    try:
-        urllib.request.urlopen(req, timeout=10).read()
-    except Exception:
-        pass
-
-
-_typing_stops = {}
-_typing_lock = threading.Lock()
-
-
-def start_typing(tok, channel_id, seconds=180):
-    """Sustained 'typing...' indicator (Telegram-style processing state):
-    Discord typing lasts ~10s, so renew every 8s until our own reply
-    lands in the channel or the cap expires."""
-    if not channel_id:
-        return
-    with _typing_lock:
-        old = _typing_stops.get(channel_id)
-        if old:
-            old.set()
-        stop = threading.Event()
-        _typing_stops[channel_id] = stop
-
-    def loop():
-        start = time.time()
-        end = start + seconds
-        while not stop.is_set() and time.time() < end:
-            # Stop once the pending queue is drained (agent claimed the
-            # event): silent handling otherwise leaves "typing..." up
-            # for the full cap (owner, 2026-12-27).
-            if time.time() - start > 16:
-                drained = True
-                for q in (PENDING, PENDING_TASK):
-                    try:
-                        if os.path.getsize(q) > 0:
-                            drained = False
-                    except OSError:
-                        pass
-                if drained:
-                    break
-            rest_typing(tok, channel_id)
-            stop.wait(8)
-
-    threading.Thread(target=loop, daemon=True).start()
-
-
-def stop_typing(channel_id):
-    with _typing_lock:
-        stop = _typing_stops.pop(channel_id, None)
-    if stop:
-        stop.set()
 
 
 def download_attachments(d):
@@ -371,8 +354,7 @@ def record_with_media(event, d):
             event["voice_transcript"] = joined
             event["content"] = (f"[语音转写] {joined}\n"
                                 + event.get("content", "")).strip()
-    if not record(event):
-        stop_typing(d.get("channel_id"))
+    record(event)
 
 
 _voice_model = None
@@ -515,6 +497,7 @@ async def run():
                         elif t == "MESSAGE_CREATE":
                             author = d.get("author", {})
                             if author.get("id") == my_id:
+                                # Our reply landed: thinking is over.
                                 stop_typing(d.get("channel_id"))
                                 mark_seen(d)
                                 continue
@@ -557,9 +540,9 @@ async def run():
                             # Assignment announcement (owner 2026-12-29):
                             # assignee is named, NOT @-mentioned; only
                             # Selence is @-mentioned to interconnect-remind.
-                            # Assignee: script 👌+started, no typing, no
-                            # model wake (duty queue drives generation).
-                            # Selence: wake silently, no typing. Others: skip.
+                            # Assignee: script 👌+started, no model wake
+                            # (duty queue drives generation).
+                            # Selence: wake silently. Others: skip.
                             assign_m = re.search(
                                 r"已指派给\s*([A-Za-z]+)", blob)
                             if task and (assign_m or
@@ -603,8 +586,7 @@ async def run():
                                 if not mentioned:
                                     mark_seen(d)
                                     continue
-                                # Selence reminded: fall through to wake,
-                                # typing suppressed below for bot system msgs.
+                                # Selence reminded: fall through to wake silently.
                             # Selence hosts assignment; system computes the
                             # winner from duty/quota/cooldown/performance
                             # state. Only the @-mentioned winner wakes.
@@ -613,7 +595,7 @@ async def run():
                                 continue
                             # Task messages that do not @ us (assign
                             # notices, other agents' started/submit
-                            # reports) never wake or show typing;
+                            # reports) never wake;
                             # only the mentioned winner works.
                             if task and not mentioned and not is_dm:
                                 mark_seen(d)
@@ -642,18 +624,28 @@ async def run():
                                         args=({"action": "started",
                                                "task_id": task.group(0)},),
                                         daemon=True).start()
-                                # Pure confirmations never get a reply, even
-                                # when they @ us (confirmation-loop guard).
+                                # Pure confirmations never get a text reply,
+                                # even when they @ us (loop guard); a human
+                                # one still gets a ❤️ receipt (owner
+                                # 2026-12-30: react, don't hang typing).
                                 if not task and is_confirm(content):
-                                    # Claim it so a later catch-up poll does
-                                    # not resurrect a skipped confirmation.
-                                    dedupe.claim(d.get("id"))
+                                    if dedupe.claim(d.get("id")) and not is_bot:
+                                        threading.Thread(
+                                            target=rest_react,
+                                            args=(tok, d.get("channel_id"),
+                                                  d.get("id"), "❤️"),
+                                            daemon=True).start()
                                     mark_seen(d)
                                     continue
                                 if not task and not is_bot and not is_update:
                                     # Humans: simple chat script fast-reply;
-                                    # complex gets sustained typing, then
-                                    # wakes the agent. Guild replies carry no
+                                    # anything else gets an instant 👀
+                                    # receipt (receipt only, never a
+                                    # substitute for the reply), typing
+                                    # stays lit while the agent thinks,
+                                    # and the agent answers in text when
+                                    # a reply is needed (owner,
+                                    # 2026-12-30). Guild replies carry no
                                     # quote reference; DMs keep it.
                                     reply_to = d.get("id") if is_dm else None
                                     quick = fast_reply(content, my_name or "")
@@ -669,13 +661,15 @@ async def run():
                                                 daemon=True).start()
                                         mark_seen(d)
                                         continue
+                                    threading.Thread(
+                                        target=rest_react,
+                                        args=(tok, d.get("channel_id"),
+                                              d.get("id"), "👀"),
+                                        daemon=True).start()
                                     start_typing(tok, d.get("channel_id"))
-                                # Bots @self / task / update: no ack message
-                                # (ping-pong guard), but show sustained
-                                # typing while the agent works.
-                                # System/bot/task messages never show
-                                # typing (owner 2026-12-29): handled
-                                # silently, status via 👌 reactions.
+                                # Bots @self / task / update: silent, no
+                                # ack, no typing (ping-pong guard); task
+                                # status shows via 👌 reactions.
                                 threading.Thread(
                                     target=record_with_media,
                                     args=({
