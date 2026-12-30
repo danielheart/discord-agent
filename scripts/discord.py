@@ -160,6 +160,11 @@ def main():
         }
         msg = call("POST", f"/channels/{sys.argv[2]}/messages", payload)
         out = {"message_id": msg["id"], "channel_id": sys.argv[2]}
+    elif cmd == "react":
+        # react <channel> <message> <emoji>: add own reaction (receipt /
+        # outcome ack instead of a text reply, owner 2026-12-30)
+        call("PUT", f"/channels/{sys.argv[2]}/messages/{sys.argv[3]}/reactions/{urllib.parse.quote(sys.argv[4])}/@me")
+        out = {"reacted": sys.argv[4], "message_id": sys.argv[3]}
     elif cmd == "reactions":
         # reactions <channel> <message> <emoji>
         out = call("GET", f"/channels/{sys.argv[2]}/messages/{sys.argv[3]}/reactions/{urllib.parse.quote(sys.argv[4])}")
@@ -215,7 +220,7 @@ def main():
         message = multipart_post(channel, payload, files)
         out = {"message_id": message["id"], "channel_id": channel}
     else:
-        print("usage: discord.py me|avatar <image>|guilds|channels <guild>|messages <channel> [after]|send <channel> <text>|thread <channel> <name> <msg>|card <channel> <task-id> <title> <desc>|card-img <channel> <task-id> <title> <desc> <image...>|delete <channel> <message>|reactions <channel> <message> <emoji>|edit-status <channel> <message> <status> <assignee>|attach <channel> <reply-to|-> <text> <file...>")
+        print("usage: discord.py me|avatar <image>|guilds|channels <guild>|messages <channel> [after]|send <channel> <text>|thread <channel> <name> <msg>|card <channel> <task-id> <title> <desc>|card-img <channel> <task-id> <title> <desc> <image...>|delete <channel> <message>|react <channel> <message> <emoji>|reactions <channel> <message> <emoji>|edit-status <channel> <message> <status> <assignee>|attach <channel> <reply-to|-> <text> <file...>")
         sys.exit(2)
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
