@@ -177,7 +177,7 @@ def _queue_empty():
     return True
 
 
-def _typing_loop(tok, channel_id):
+def _typing_loop(tok, channel_id, message_id=None):
     started = time.time()
     while True:
         with _typing_lock:
@@ -188,6 +188,10 @@ def _typing_loop(tok, channel_id):
         # coming: cancel typing at once instead of hanging.
         if time.time() - started > 20 and _queue_empty():
             stop_typing(channel_id)
+            # No reply is coming (handled silently or safety-blocked):
+            # mark the message 🚫 so it does not look ignored.
+            if message_id:
+                rest_react(tok, channel_id, message_id, "🚫")
             return
         req = urllib.request.Request(
             f"https://discord.com/api/v10/channels/{channel_id}/typing",
@@ -201,12 +205,12 @@ def _typing_loop(tok, channel_id):
         time.sleep(8)
 
 
-def start_typing(tok, channel_id):
+def start_typing(tok, channel_id, message_id=None):
     with _typing_lock:
         running = _typing_until.get(channel_id, 0) > time.time()
         _typing_until[channel_id] = time.time() + 90
     if not running:
-        threading.Thread(target=_typing_loop, args=(tok, channel_id),
+        threading.Thread(target=_typing_loop, args=(tok, channel_id, message_id),
                          daemon=True).start()
 
 
@@ -683,7 +687,7 @@ async def run():
                                         args=(tok, d.get("channel_id"),
                                               d.get("id"), "👀"),
                                         daemon=True).start()
-                                    start_typing(tok, d.get("channel_id"))
+                                    start_typing(tok, d.get("channel_id"), d.get("id"))
                                 # Bots @self / task / update: silent, no
                                 # ack, no typing (ping-pong guard); task
                                 # status shows via 👌 reactions.
