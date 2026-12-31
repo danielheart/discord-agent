@@ -160,7 +160,8 @@ def rest_react(tok, channel_id, message_id, emoji="👌"):
 # receipt, never a substitute for a substantive reply. For a human
 # message that wakes the agent, keep "typing…" lit (Discord expires
 # it after ~10s, so refresh every 8s) until our own reply lands in
-# that channel; 15-min cap so a dead wake cannot hang it forever.
+# that channel; 3-min cap — a safety-blocked wake never replies, so
+# typing must die on its own instead of hanging (owner, 2026-12-31).
 # Pure confirmations / fast replies / bots never light it.
 _typing_until = {}
 _typing_lock = threading.Lock()
@@ -187,7 +188,7 @@ def _typing_loop(tok, channel_id):
 def start_typing(tok, channel_id):
     with _typing_lock:
         running = _typing_until.get(channel_id, 0) > time.time()
-        _typing_until[channel_id] = time.time() + 900
+        _typing_until[channel_id] = time.time() + 180
     if not running:
         threading.Thread(target=_typing_loop, args=(tok, channel_id),
                          daemon=True).start()
