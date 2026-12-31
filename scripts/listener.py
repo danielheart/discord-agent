@@ -167,12 +167,28 @@ _typing_until = {}
 _typing_lock = threading.Lock()
 
 
+def _queue_empty():
+    for p in (PENDING, PENDING_TASK):
+        try:
+            if os.path.getsize(p) > 0:
+                return False
+        except OSError:
+            pass
+    return True
+
+
 def _typing_loop(tok, channel_id):
+    started = time.time()
     while True:
         with _typing_lock:
             if time.time() >= _typing_until.get(channel_id, 0):
                 _typing_until.pop(channel_id, None)
                 return
+        # Queue drained = handled or safety-blocked with no reply
+        # coming: cancel typing at once instead of hanging.
+        if time.time() - started > 20 and _queue_empty():
+            stop_typing(channel_id)
+            return
         req = urllib.request.Request(
             f"https://discord.com/api/v10/channels/{channel_id}/typing",
             data=b"", method="POST")
@@ -188,7 +204,7 @@ def _typing_loop(tok, channel_id):
 def start_typing(tok, channel_id):
     with _typing_lock:
         running = _typing_until.get(channel_id, 0) > time.time()
-        _typing_until[channel_id] = time.time() + 180
+        _typing_until[channel_id] = time.time() + 90
     if not running:
         threading.Thread(target=_typing_loop, args=(tok, channel_id),
                          daemon=True).start()
