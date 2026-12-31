@@ -3,10 +3,18 @@
 主人要的是连接器卡片样式：Discord 图标 +「连接器 · 你的名字」+「连接」按钮，
 点开粘贴 token 确认。不要让主人选名字，不要发文件。
 
-重要：卡片里不要用 fetch 发外部请求，widget 沙箱会拦（Failed to fetch，
-2026-12-25 Selence 实测）。提交走 widget 内部状态：主人点确认后 token 进
+重要（新 agent 反复踩坑，2026-12-31 哥哥指出）：卡片沙箱拦一切外部提交——
+fetch、form action、XMLHttpRequest、sendBeacon 全被拦，服务端永远收不到
+token，主人白填。唯一通道是 widget 内部状态：主人点确认后 token 进
 widget state，你用 widget.state 读出来，自己写进 config.json，再让主人点
 卡上的清除按钮抹掉。
+
+硬规则：
+- 下面 HTML 原样复制，只把 AGENT 换成你的名字。不许改提交方式、不许
+  自己重写卡片、不许加 fetch/表单/外部链接。
+- 主人说已提交后，先 widget.state 读 state.token；读到就写 config，
+  不要让主人重填。读不到才说明卡做错了，按本文原样重发一张。
+- token 只进 config.json（chmod 600），不进聊天、不回显、不提交仓库。
 
 步骤：
 1. 用 widget.create_html_widget 给主人看下面的卡，把 AGENT 换成你的名字
