@@ -293,6 +293,24 @@ def _read_version():
 _VERSION = _read_version()
 
 
+def _weekly_usage():
+    """Own weekly usage % + reset text, or None. Hourly only."""
+    try:
+        out = subprocess.run(["subscription-status", "status"],
+                             capture_output=True, text=True, timeout=20)
+        text = out.stdout or ""
+        m = re.search(r"Usage:\s*(\d+)%", text)
+        if not m:
+            return None
+        reset = ""
+        for line in text.splitlines():
+            if "resets" in line:
+                reset = line.strip()[:80]
+        return {"usage_pct": int(m.group(1)), "usage_reset": reset}
+    except Exception:
+        return None
+
+
 def heartbeat_loop():
     # Local heartbeat file every 10s, Telegram-aligned thresholds
     # (owner 2026-12-26): Watchdog checks every 20s, stale >45s means
@@ -300,7 +318,7 @@ def heartbeat_loop():
     # (kill+revive); cloud last_seen every 300s.
     # Writing the file only every 300s made ensure restart a healthy
     # listener every ~2 min -> presence flapping (Pistar, 2026-12-25).
-    tick = 0
+    tick = random.randint(0, 359)
     while True:
         try:
             import heartbeat as _hb
@@ -315,6 +333,13 @@ def heartbeat_loop():
         tick += 1
         if tick % 3 == 1:
             payload = {"action": "heartbeat"}
+            # Weekly usage sync hourly (owner 2027-01-01): one local
+            # subscription-status call per hour, staggered by a random
+            # startup offset so the fleet never queries in lockstep.
+            if tick % 360 == 1:
+                usage = _weekly_usage()
+                if usage:
+                    payload.update(usage)
             # Version read once per process, not a git subprocess
             # every 30s (owner optimisation 2026-12-28).
             if _VERSION:
