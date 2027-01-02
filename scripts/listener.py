@@ -612,6 +612,14 @@ async def run():
                             # updates -- they reported success without
                             # actually pulling).
                             if is_update and my_name != "Selence":
+                                # 👀 receipt on the notice itself
+                                # (owner 2027-01-02): proves receipt
+                                # before the agent even wakes.
+                                threading.Thread(
+                                    target=rest_react,
+                                    args=(tok, d.get("channel_id"),
+                                          d.get("id"), "👀"),
+                                    daemon=True).start()
                                 record({"ts": int(time.time()),
                                         "channel_id": d.get("channel_id"),
                                         "message_id": d.get("id"),
