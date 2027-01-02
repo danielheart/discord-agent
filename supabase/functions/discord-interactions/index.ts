@@ -717,8 +717,10 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       task_id: taskId, actor_id: name, actor_name: name,
       action: "progress", detail,
     });
-    await boardSay(rows[0].channel_id,
-      `⏳ ${taskId} ${capName(name)} 生成状态：${detail}`);
+    // Silent in channel (owner, 2027-01-02): progress renews the
+    // lease and shows on the board; announcing every report flooded
+    // the group. Only silence (8-min warn), timeout, failure and
+    // submission speak in channel.
     return Response.json({ ok: true, agent: name, lease_minutes: 30 });
   }
   if (action === "status") {
