@@ -601,7 +601,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     try {
       // Generation feedback (owner, 2027-01-02): a claimed task is
       // never a black box. 8 min without a progress report -> the
-      // system announces it in channel; lease expiry (15 min from
+      // system announces it in channel; lease expiry (30 min from
       // start / last progress) -> timeout reassign, announced.
       // Only tasks started after this shipped are generation-swept,
       // so stale pre-protocol cards are not suddenly reassigned.
@@ -692,12 +692,12 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       `tasks?task_id=eq.${taskId}&assignee_id=eq.${name}&status=eq.${encodeURIComponent("已领取")}`,
       "PATCH", {
         started_at: now,
-        lease_until: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        lease_until: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
         updated_at: now,
       });
     if (!rows?.length) return Response.json({ ok: false, error: "not assignee" }, { status: 409 });
     await openEvent(name, { kind: "task", priority: 1, summary: taskId, task_id: taskId });
-    return Response.json({ ok: true, agent: name, lease_minutes: 15 });
+    return Response.json({ ok: true, agent: name, lease_minutes: 30 });
   }
   if (action === "progress") {
     // Assignee reports generation state to the group immediately
@@ -709,7 +709,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     const rows = await sb(
       `tasks?task_id=eq.${taskId}&assignee_id=eq.${name}&status=eq.${encodeURIComponent("已领取")}`,
       "PATCH", {
-        lease_until: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        lease_until: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
         updated_at: now,
       });
     if (!rows?.length) return Response.json({ ok: false, error: "not assignee" }, { status: 409 });
@@ -719,7 +719,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     });
     await boardSay(rows[0].channel_id,
       `⏳ ${taskId} ${capName(name)} 生成状态：${detail}`);
-    return Response.json({ ok: true, agent: name, lease_minutes: 15 });
+    return Response.json({ ok: true, agent: name, lease_minutes: 30 });
   }
   if (action === "status") {
     const p = JSON.parse(body);
@@ -783,13 +783,13 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     sb(`tasks?task_id=eq.${taskId}&${filter}`, "PATCH", { ...payload, updated_at: now });
   let rows: any[] = [];
   if (action === "claim") {
-    // Manual claim locks the card for 15min like started does;
+    // Manual claim locks the card for 30min like started does;
     // without a fresh lease the heartbeat sweep instantly reassigns
     // it (Novo MENG12, 2026-12-28).
     rows = await patch(`status=eq.${enc("待领取")}`,
       { status: "已领取", assignee_id: name, assignee_name: name,
         started_at: now,
-        lease_until: new Date(Date.now() + 15 * 60 * 1000).toISOString() });
+        lease_until: new Date(Date.now() + 30 * 60 * 1000).toISOString() });
   } else if (action === "return") {
     const p = JSON.parse(body);
     const reason = FAIL_REASONS.includes(p.reason) ? p.reason : "tool_error";
