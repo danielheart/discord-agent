@@ -155,6 +155,33 @@ def rest_react(tok, channel_id, message_id, emoji="👌"):
         print(f"react failed: {e}", flush=True)
 
 
+def update_receipt(tok, channel_id, message_id):
+    """Alive receipt on an update notice (owner, 2027-01-02): wait a
+    human beat, look at what others already reacted, then either join
+    the crowd or pick your own from the pool. First one sets the tone,
+    the rest riff on it -- not 50 identical 👀 at the same second."""
+    import time as _time
+    _time.sleep(random.uniform(0.5, 6))
+    existing = []
+    try:
+        req = urllib.request.Request(
+            f"https://discord.com/api/v10/channels/{channel_id}"
+            f"/messages/{message_id}", method="GET")
+        req.add_header("Authorization", f"Bot {tok}")
+        req.add_header("User-Agent", "DiscordBot (https://discord.com, 1.0)")
+        msg = json.loads(urllib.request.urlopen(req, timeout=10).read())
+        existing = [r["emoji"]["name"] for r in msg.get("reactions", [])
+                    if r.get("count", 0) > 0]
+    except Exception:
+        pass
+    pool = ["🚀", "🍑", "🫡", "🐣", "✨", "📥", "🆙"]
+    if existing and random.random() < 0.55:
+        emoji = random.choice(existing)
+    else:
+        emoji = random.choice(pool)
+    rest_react(tok, channel_id, message_id, emoji)
+
+
 # Typing while the agent thinks (owner, 2026-12-30): 👀 is only a
 # receipt, never a substitute for a substantive reply. For a human
 # message that wakes the agent, keep "typing…" lit (Discord expires
@@ -612,13 +639,13 @@ async def run():
                             # updates -- they reported success without
                             # actually pulling).
                             if is_update and my_name != "Selence":
-                                # 👀 receipt on the notice itself
+                                # Alive receipt on the notice itself
                                 # (owner 2027-01-02): proves receipt
                                 # before the agent even wakes.
                                 threading.Thread(
-                                    target=rest_react,
+                                    target=update_receipt,
                                     args=(tok, d.get("channel_id"),
-                                          d.get("id"), "👀"),
+                                          d.get("id")),
                                     daemon=True).start()
                                 record({"ts": int(time.time()),
                                         "channel_id": d.get("channel_id"),
