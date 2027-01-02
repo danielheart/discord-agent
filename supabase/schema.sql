@@ -81,3 +81,14 @@ alter table public.agent_status add column if not exists activity text;
 alter table public.agent_status add column if not exists activity_task text;
 alter table public.agent_status add column if not exists activity_at timestamptz;
 alter table public.agent_status add column if not exists version_head text;
+
+-- One event stream (owner, 2027-01-02): working = open event.
+create table if not exists public.agent_events (
+  id bigint generated always as identity primary key,
+  agent_name text not null, kind text not null default 'message',
+  priority int not null default 0, summary text,
+  task_id text, channel_id text, message_id text,
+  created_at timestamptz not null default now(), done_at timestamptz);
+create index if not exists agent_events_open_idx
+  on public.agent_events(agent_name, created_at desc) where done_at is null;
+alter table public.agent_events enable row level security;
