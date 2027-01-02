@@ -175,7 +175,7 @@ def update_receipt(tok, channel_id, message_id):
     except Exception:
         pass
     pool = ["🚀", "🍑", "🫡", "🐣", "✨", "📥", "🆙"]
-    if existing and random.random() < 0.55:
+    if existing and random.random() < 0.8:
         emoji = random.choice(existing)
     else:
         emoji = random.choice(pool)
