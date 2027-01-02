@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Hook poller: prints pending Discord events and clears them.
+"""Hook poller: prints pending Discord events WITHOUT clearing them
+(duty window is the sole consumer; hook only reports a stuck queue).
 Exit 0 with output = wake the agent; no output = nothing new.
 
 The queue file is claimed by rename, not read-then-truncate, so an
@@ -29,11 +30,9 @@ def drain(path):
 
 lines = []
 for orphan in sorted(glob.glob(PENDING + ".claim-*")):
-    lines += drain(orphan)
-if os.path.exists(PENDING) and os.path.getsize(PENDING) > 0:
-    claim = f"{PENDING}.claim-{os.getpid()}"
-    os.replace(PENDING, claim)
-    lines += drain(claim)
+    lines += [ln.strip() for ln in open(orphan) if ln.strip()]
+if os.path.exists(PENDING):
+    lines += [ln.strip() for ln in open(PENDING) if ln.strip()]
 
 seen, out = set(), []
 for ln in lines:
