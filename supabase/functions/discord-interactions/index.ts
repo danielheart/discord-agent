@@ -167,7 +167,7 @@ async function render(interaction: any, status: string, assignee: string, result
 
 // --- Bidding + quota registry -------------------------------------------
 // Agents cannot know their remaining quota; the system learns from
-// outcomes: success -> ok, quota failure -> out + 48h cooldown (weekly video quota, owner 2026-12-29), safety
+// outcomes: success -> ok, quota failure -> out + 120h cooldown (weekly video quota, owner 2027-01-01: 5 days, adjust by data later), safety
 // block -> task suspended for prompt revision (agent NOT cooled down,
 // standby NOT burned on the same prompt).
 const AGENT_BOT_IDS: Record<string, string> = {
@@ -531,9 +531,10 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       for (const e of ev ?? []) {
         if (!e.actor_name || e.actor_name === "system") continue;
         const a = by[e.actor_name] ??= { agent_name: e.actor_name, done: 0,
-          returned: 0, videos: [], failures: [] };
+          returned: 0, week_done: 0, videos: [], failures: [] };
         if (e.action === "submit") {
           a.done++;
+          if (Date.now() - new Date(e.created_at).getTime() < 7 * 86400e3) a.week_done++;
           if (a.videos.length < 10) a.videos.push({ task_id: e.task_id,
             title: (title[e.task_id] ?? e.task_id).slice(0, 40), at: e.created_at });
         } else {
@@ -557,7 +558,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       return Response.json({ ok: true, server_time: now, events });
     }
     const agents = await sb(
-      "agent_status?select=agent_name,quota_state,cooldown_until,last_seen,duty_until,activity,activity_task,activity_at,version_head&order=agent_name",
+      "agent_status?select=agent_name,quota_state,cooldown_until,last_seen,duty_until,activity,activity_task,activity_at,version_head,usage_pct,usage_reset,usage_synced_at&order=agent_name",
       "GET");
     // Self-heal stale activity (owner, 2026-12-28): activity pointing
     // at a task not currently 已领取 by that agent is shown 空闲 and
@@ -583,6 +584,12 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     if (p.duty) patch.duty_until = new Date(Date.now() + 120 * 1000).toISOString();
     if (typeof p.version === "string" && p.version) {
       patch.version_head = p.version.slice(0, 40);
+    }
+    if (typeof p.usage_pct === "number" && p.usage_pct >= 0 && p.usage_pct <= 100) {
+      patch.usage_pct = Math.round(p.usage_pct);
+      patch.usage_reset = typeof p.usage_reset === "string"
+        ? p.usage_reset.slice(0, 80) : null;
+      patch.usage_synced_at = now;
     }
     if (typeof p.activity === "string" && p.activity) {
       patch.activity = p.activity.slice(0, 60);
@@ -771,7 +778,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       if (reason === "quota") {
         await setAgentStatus(name, {
           quota_state: "out", last_fail_at: now,
-          cooldown_until: new Date(Date.now() + 48 * 3600000).toISOString(),
+          cooldown_until: new Date(Date.now() + 120 * 3600000).toISOString(),
         });
       }
       rows = await patch(`assignee_id=eq.${name}&status=eq.${enc("已领取")}`,
