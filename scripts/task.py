@@ -68,12 +68,10 @@ def main():
     elif cmd == "status":
         out = call({"action": "status", "quota_state": sys.argv[2],
                     "cooldown_hours": float(sys.argv[3]) if len(sys.argv) > 3 else 6})
-    elif cmd == "activity":
-        # Refine what the coordination centre shows, e.g.
-        # task.py activity 生成中 TASK-XXX  (task id optional)
-        out = call({"action": "heartbeat",
-                    "activity": sys.argv[2],
-                    "activity_task": sys.argv[3] if len(sys.argv) > 3 else None})
+    elif cmd == "event-done":
+        # Close own open events (no reply will land), e.g. safety stop.
+        out = call({"action": "event_done",
+                    "task_id": sys.argv[2] if len(sys.argv) > 2 else None})
     elif cmd == "board":
         out = call({"action": "board_snapshot"})
     elif cmd == "sweep":
