@@ -21,16 +21,15 @@ if [ $((NOW - LAST)) -ge 20 ]; then
     python3 scripts/poll_fallback.py >/dev/null 2>&1
   fi
 fi
+# One queue, duty window is sole consumer. Wake hook only if events
+# sit unconsumed >60s = duty window likely dead (owner first: any
+# owner event unconsumed >15s wakes at once).
 if [ -s state/pending.jsonl ]; then
-  echo "WAKE: pending discord events"
-  head -c 2000 state/pending.jsonl
-fi
-# Task events belong to the duty window (single consumer). Only wake
-# the hook if they sit unconsumed >60s = duty window likely dead.
-if [ -s state/pending-task.jsonl ]; then
-  AGE=$((NOW - $(stat -c %Y state/pending-task.jsonl 2>/dev/null || echo "$NOW")))
-  if [ "$AGE" -gt 60 ]; then
-    echo "WAKE: task events unconsumed ${AGE}s, duty window may be dead"
-    head -c 2000 state/pending-task.jsonl
+  AGE=$((NOW - $(stat -c %Y state/pending.jsonl 2>/dev/null || echo "$NOW")))
+  LIMIT=60
+  grep -q '"from_owner": true' state/pending.jsonl && LIMIT=15
+  if [ "$AGE" -gt "$LIMIT" ]; then
+    echo "WAKE: events unconsumed ${AGE}s, duty window may be dead"
+    head -c 2000 state/pending.jsonl
   fi
 fi
