@@ -570,10 +570,29 @@ async def run():
                                      for i in c.get("components", []) if i.get("type") == 10]
                             blob = content + "\n" + "\n".join(texts)
                             task = re.search(r"TASK-[A-Za-z0-9-]+", blob)
-                            mentioned = my_id and any(
-                                u.get("id") == my_id for u in d.get("mentions", []))
+                            mention_ids = [u.get("id") for u in d.get("mentions", [])]
+                            mentioned = bool(my_id and my_id in mention_ids)
                             is_dm = not d.get("guild_id")
                             from_owner = author.get("id") == OWNER_ID
+                            # Owner routing (2027-01-02): @who acts,
+                            # reply is context only. Discord reply-ping
+                            # auto-mentions the replied author, so when
+                            # owner replies AND @s someone else, the
+                            # replied author must not act. Reply with
+                            # no @: replied author acts. @everyone:
+                            # everyone acts (mention_everyone flag,
+                            # mentions list stays empty).
+                            if from_owner and not is_dm:
+                                ref = (d.get("referenced_message") or {})
+                                ref_author = (ref.get("author") or {}).get("id")
+                                if d.get("mention_everyone"):
+                                    mentioned = True
+                                elif ref_author and ref_author in mention_ids \
+                                        and len(mention_ids) > 1:
+                                    mentioned = bool(my_id in mention_ids
+                                                     and my_id != ref_author)
+                                elif ref_author and not mention_ids:
+                                    mentioned = my_id == ref_author
                             # Wake for: task cards, @self, DMs. Owner @others
                             # and unmentioned bot chatter never wake.
                             # Update trigger (owner rule): in the update-notice
