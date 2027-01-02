@@ -82,7 +82,7 @@ function components(status: string, taskId: string, expanded = false) {
 
 const ACTION_LABEL: Record<string, string> = {
   claim: "领取", return: "退回", submit: "提交结果", accept: "验收通过", reject: "打回重做",
-  timeout: "超时换人", cancel: "停掉",
+  timeout: "超时换人", cancel: "停掉", progress: "生成状态", progress_warn: "生成超时提醒",
 };
 
 const capName = (s: string) => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -599,11 +599,46 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     // reassigned in seconds without a separate cron. State-guarded
     // patches make concurrent sweeps harmless.
     try {
+      // Generation feedback (owner, 2027-01-02): a claimed task is
+      // never a black box. 8 min without a progress report -> the
+      // system announces it in channel; lease expiry (15 min from
+      // start / last progress) -> timeout reassign, announced.
+      // Only tasks started after this shipped are generation-swept,
+      // so stale pre-protocol cards are not suddenly reassigned.
+      const GEN_SINCE = "2027-01-02T09:46:00Z";
+      const warnBefore = new Date(Date.now() - 8 * 60 * 1000).toISOString();
+      const quiet = await sb(
+        `tasks?status=eq.${encodeURIComponent("已领取")}` +
+        `&started_at=gte.${encodeURIComponent(GEN_SINCE)}` +
+        `&updated_at=lt.${encodeURIComponent(warnBefore)}` +
+        `&lease_until=gt.${encodeURIComponent(now)}` +
+        "&select=task_id,assignee_name,channel_id,updated_at,started_at",
+        "GET");
+      for (const t of quiet ?? []) {
+        // Claim the warning by moving updated_at; concurrent
+        // heartbeats lose the guard and stay silent.
+        const rows = await sb(
+          `tasks?task_id=eq.${t.task_id}&updated_at=eq.${encodeURIComponent(t.updated_at)}`,
+          "PATCH", { updated_at: now });
+        if (!rows?.length) continue;
+        const mins = Math.round((Date.now() -
+          new Date(t.started_at).getTime()) / 60000);
+        await sb("task_events", "POST", {
+          task_id: t.task_id, actor_id: "system", actor_name: "system",
+          action: "progress_warn", detail: `${t.assignee_name} ${mins}min`,
+        });
+        await boardSay(t.channel_id,
+          `⏳ ${t.task_id} ${capName(t.assignee_name ?? "")} 已生成 ${mins} 分钟仍无结果回报，系统继续盯，租约到期自动换人。`);
+      }
       const expired = await sb(
-        `tasks?status=eq.${encodeURIComponent("已领取")}&started_at=is.null` +
-        `&lease_until=lt.${encodeURIComponent(now)}&select=task_id,assignee_name`,
+        `tasks?status=eq.${encodeURIComponent("已领取")}` +
+        `&lease_until=lt.${encodeURIComponent(now)}` +
+        "&select=task_id,assignee_name,started_at",
         "GET");
       for (const t of expired ?? []) {
+        const genSwept = t.started_at &&
+          new Date(t.started_at) >= new Date(GEN_SINCE);
+        if (t.started_at && !genSwept) continue;
         const rows = await sb(
           `tasks?task_id=eq.${t.task_id}&status=eq.${encodeURIComponent("已领取")}` +
           `&lease_until=lt.${encodeURIComponent(now)}`, "PATCH",
@@ -614,7 +649,10 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
             task_id: t.task_id, actor_id: "system", actor_name: "system",
             action: "timeout", detail: t.assignee_name,
           });
-          await assignNext(t.task_id, `${t.assignee_name} 未及时接单，`);
+          await closeEvents(t.assignee_name, { task_id: t.task_id });
+          await assignNext(t.task_id, t.started_at
+            ? `${capName(t.assignee_name ?? "")} 生成超时无回报，系统自动换人：`
+            : `${t.assignee_name} 未及时接单，`);
         }
       }
     } catch { /* sweep is best-effort; explicit sweep still exists */ }
@@ -659,6 +697,28 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       });
     if (!rows?.length) return Response.json({ ok: false, error: "not assignee" }, { status: 409 });
     await openEvent(name, { kind: "task", priority: 1, summary: taskId, task_id: taskId });
+    return Response.json({ ok: true, agent: name, lease_minutes: 15 });
+  }
+  if (action === "progress") {
+    // Assignee reports generation state to the group immediately
+    // (submitted / route change / still generating); each report
+    // extends the lease 15 minutes. Silence is what the sweep
+    // above announces and then reassigns.
+    const p = JSON.parse(body || "{}");
+    const detail = String(p.detail ?? "生成中").slice(0, 120);
+    const rows = await sb(
+      `tasks?task_id=eq.${taskId}&assignee_id=eq.${name}&status=eq.${encodeURIComponent("已领取")}`,
+      "PATCH", {
+        lease_until: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        updated_at: now,
+      });
+    if (!rows?.length) return Response.json({ ok: false, error: "not assignee" }, { status: 409 });
+    await sb("task_events", "POST", {
+      task_id: taskId, actor_id: name, actor_name: name,
+      action: "progress", detail,
+    });
+    await boardSay(rows[0].channel_id,
+      `⏳ ${taskId} ${capName(name)} 生成状态：${detail}`);
     return Response.json({ ok: true, agent: name, lease_minutes: 15 });
   }
   if (action === "status") {
