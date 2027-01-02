@@ -19,7 +19,6 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("DISCORD_AGENT_STATE") or os.path.join(ROOT, "state")
 PENDING = os.path.join(STATE, "pending.jsonl")
-PENDING_TASK = os.path.join(STATE, "pending-task.jsonl")
 
 
 
@@ -35,7 +34,7 @@ def drain(path):
 
 def collect():
     lines = []
-    for queue in (PENDING_TASK, PENDING):
+    for queue in (PENDING,):
         for orphan in sorted(glob.glob(queue + ".claim-*")):
             lines += drain(orphan)
         if os.path.exists(queue) and os.path.getsize(queue) > 0:
@@ -53,7 +52,14 @@ def collect():
         if mid:
             seen.add(mid)
         out.append(ln)
-    return out
+    # Priority is an event attribute: owner first, then tasks.
+    def prio(ln):
+        try:
+            e = json.loads(ln)
+        except Exception:
+            return 0
+        return 2 if e.get("from_owner") else 1 if e.get("task_id") else 0
+    return sorted(out, key=prio, reverse=True)
 
 
 def _read_version():
@@ -68,37 +74,22 @@ def _read_version():
 
 _VERSION = _read_version()
 _last_cloud_beat = 0.0
-_last_activity = None
 
 
 def duty_beat():
-    """Mark duty window alive locally (listener video-bid gate) and in
-    the cloud registry (assignNext video gate). Piggybacks code version
-    and state/activity.json ({"activity": ..., "activity_task": ...})
-    for the coordination centre; both optional, script-only, no model."""
+    """Mark duty window alive locally and in the cloud registry.
+    Heartbeat only says alive; working state is the event stream."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import heartbeat as _hb
     _hb.beat("duty")
     payload = {"action": "heartbeat", "duty": True}
     if _VERSION:
         payload["version"] = _VERSION
-    try:
-        with open(os.path.join(STATE, "activity.json")) as f:
-            act = json.load(f)
-        if act.get("activity"):
-            payload["activity"] = act["activity"]
-            payload["activity_task"] = act.get("activity_task")
-    except Exception:
-        pass
-    # Cloud report at most every 60s, or immediately on activity
-    # change; duty_until lasts 120s so freshness margin stays 60s.
-    # Local beat above still runs every 30s.
-    global _last_cloud_beat, _last_activity
-    act = payload.get("activity")
-    if time.time() - _last_cloud_beat < 60 and act == _last_activity:
+    # Cloud report at most every 60s; duty_until lasts 120s.
+    global _last_cloud_beat
+    if time.time() - _last_cloud_beat < 60:
         return
     _last_cloud_beat = time.time()
-    _last_activity = act
     try:
         from task import call
         call(payload)
@@ -125,7 +116,7 @@ def main():
         if age > 180:
             print(f"listener heartbeat stale {int(age)}s", file=sys.stderr)
             return 2
-        time.sleep(2)
+        time.sleep(0.5)  # owner events wake in <1s
     return 0
 
 
