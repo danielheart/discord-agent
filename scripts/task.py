@@ -67,7 +67,7 @@ def main():
                     "detail": " ".join(sys.argv[4:]) or None})
     elif cmd == "progress":
         # Generation state to the group at once: submitted / route
-        # change / still generating. Extends the lease 15 minutes.
+        # change / still generating. Extends the lease 30 minutes.
         out = call({"action": "progress", "task_id": sys.argv[2],
                     "detail": " ".join(sys.argv[3:]) or "生成中"})
     elif cmd == "status":
