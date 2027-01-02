@@ -90,8 +90,21 @@ def main():
             if author.get("id") == my_id:
                 continue
             content = m.get("content", "")
-            mentioned = any(u.get("id") == my_id
-                            for u in m.get("mentions", []))
+            mention_ids = [u.get("id") for u in m.get("mentions", [])]
+            mentioned = my_id in mention_ids
+            # Owner routing, same as listener (2027-01-02): @who acts,
+            # reply-ping author does not when someone else is @ed;
+            # reply with no @: replied author acts; @everyone: all act.
+            if author.get("id") == OWNER_ID:
+                ref = (m.get("referenced_message") or {})
+                ref_author = (ref.get("author") or {}).get("id")
+                if m.get("mention_everyone"):
+                    mentioned = True
+                elif ref_author and ref_author in mention_ids \
+                        and len(mention_ids) > 1:
+                    mentioned = my_id in mention_ids and my_id != ref_author
+                elif ref_author and not mention_ids:
+                    mentioned = my_id == ref_author
             # Task card seen via poll: bid too, so a dead gateway
             # does not lose the 15s bidding window. claim() keeps a
             # re-poll from bidding twice on the same card message.
