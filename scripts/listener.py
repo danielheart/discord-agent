@@ -35,7 +35,6 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import dedupe  # noqa: E402  shared cursor/handled marks (items 1+2)
 STATE = os.path.join(ROOT, "state")
 PENDING = os.path.join(STATE, "pending.jsonl")
-PENDING_TASK = os.path.join(STATE, "pending-task.jsonl")
 GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
 INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15)
 # GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
@@ -168,7 +167,7 @@ _typing_lock = threading.Lock()
 
 
 def _queue_empty():
-    for p in (PENDING, PENDING_TASK):
+    for p in (PENDING,):
         try:
             if os.path.getsize(p) > 0:
                 return False
@@ -329,7 +328,7 @@ def heartbeat_loop():
         # 2026-12-27). The listener additionally reports last_seen +
         # version every 30s for the coordination centre, so "online
         # but no duty window" is distinguishable from truly offline.
-        # It never sets duty_until and never overwrites activity.
+        # It never sets duty_until; state comes from events.
         tick += 1
         if tick % 3 == 1:
             payload = {"action": "heartbeat"}
@@ -370,11 +369,27 @@ def record(event):
     """Queue for the agent, once per message_id (item 2): gateway
     replays and catch-up polls of an already-queued message drop."""
     if dedupe.enqueue(event):
+        # Event stream is the state source: open = working on board.
+        _event({"action": "event_open",
+                "kind": "owner" if event.get("from_owner") else
+                        "task" if event.get("task_id") else
+                        "update" if event.get("update") else "message",
+                "priority": 2 if event.get("from_owner") else
+                            1 if event.get("task_id") else 0,
+                "summary": (event.get("task_id") or
+                            event.get("content", ""))[:80],
+                "task_id": event.get("task_id"),
+                "channel_id": event.get("channel_id"),
+                "message_id": event.get("message_id")})
         print("pending:", event.get("task_id")
               or event.get("content", "")[:60], flush=True)
         return True
     print("duplicate skipped:", event.get("message_id"), flush=True)
     return False
+
+
+def _event(payload):
+    threading.Thread(target=_agent_call, args=(payload,), daemon=True).start()
 
 
 def record_with_media(event, d):
@@ -543,8 +558,11 @@ async def run():
                         elif t == "MESSAGE_CREATE":
                             author = d.get("author", {})
                             if author.get("id") == my_id:
-                                # Our reply landed: thinking is over.
+                                # Our reply landed: thinking is over,
+                                # event done, board back to waiting.
                                 stop_typing(d.get("channel_id"))
+                                _event({"action": "event_done",
+                                        "channel_id": d.get("channel_id")})
                                 mark_seen(d)
                                 continue
                             content = d.get("content", "")
@@ -613,8 +631,7 @@ async def run():
                                     # wait_for_task asleep and the
                                     # model never executed without
                                     # Selence's interconnect reminder.
-                                    # record() routes task_id events
-                                    # to pending-task.jsonl.
+                                    # record() enqueues the one queue.
                                     record({
                                         "ts": int(time.time()),
                                         "channel_id": d.get("channel_id"),
