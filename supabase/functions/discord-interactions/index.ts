@@ -211,30 +211,29 @@ async function setAgentStatus(name: string, patch: Record<string, unknown>) {
   else await sb("agent_status", "POST", { agent_name: name, ...payload });
 }
 
-// Coordination centre (owner, 2026-12-27): activity is derived from task
-// milestones the system already sees, so the board never guesses. Agents
-// may refine it via heartbeat {activity, activity_task, version}.
-async function setActivity(name: string, activity: string, taskId?: string | null) {
-  await setAgentStatus(name, {
-    activity, activity_task: taskId ?? null,
-    activity_at: new Date().toISOString(),
+// One event stream, one state source (owner, 2027-01-02): every input
+// (owner message, task card, revision, update notice) is an event;
+// working = an open event, waiting = none. Heartbeat only says alive.
+// No activity reporting, no stale-activity healing.
+async function openEvent(name: string, e: any) {
+  if (e.message_id) {
+    const dup = await sb(`agent_events?agent_name=eq.${name}&message_id=eq.${e.message_id}&select=id`, "GET");
+    if (dup?.length) return;
+  }
+  await sb("agent_events", "POST", {
+    agent_name: name, kind: String(e.kind ?? "message").slice(0, 20),
+    priority: Number(e.priority ?? 0),
+    summary: String(e.summary ?? "").slice(0, 80),
+    task_id: e.task_id ?? null, channel_id: e.channel_id ?? null,
+    message_id: e.message_id ?? null,
   });
 }
-
-// Direct assignment, no bidding (owner, 2026-12-27): the system already
-// knows everyone's state — duty-window sync (= online, can generate),
-// quota label, cooldown, who already tried this task. Pick uniformly at
-// random among eligible agents (equal chance with quota) and assign in
-// the same second the card posts. Returns winner name or null.
-// Clear stale activity of everyone else still pointing at this task
-// (owner, 2026-12-28): reassignment/manual claim used to leave the
-// previous assignee showing 已指派/制作中, so the coordination centre
-// seated idle people at workstations. Workstation = tasks 已领取.
-async function clearStaleActivity(taskId: string, exceptName: string) {
-  const rows = await sb(
-    `agent_status?activity_task=eq.${taskId}&agent_name=neq.${exceptName}&select=agent_name`,
-    "GET");
-  for (const r of rows ?? []) await setActivity(r.agent_name, "空闲");
+async function closeEvents(name: string, f: any) {
+  let q = `agent_events?agent_name=eq.${name}&done_at=is.null`;
+  if (f.task_id) q += `&task_id=eq.${f.task_id}`;
+  else if (f.channel_id) q += `&channel_id=eq.${f.channel_id}`;
+  else if (f.message_id) q += `&message_id=eq.${f.message_id}`;
+  await sb(q, "PATCH", { done_at: new Date().toISOString() });
 }
 
 async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
@@ -283,8 +282,7 @@ async function assignNext(taskId: string, prefix = ""): Promise<string | null> {
         task_id: taskId, actor_id: "system", actor_name: "system",
         action: "assign", detail: st.agent_name,
       }),
-      setActivity(st.agent_name, "已指派·待开始", taskId),
-      clearStaleActivity(taskId, st.agent_name),
+      openEvent(st.agent_name, { kind: "task", priority: 1, summary: task.title ?? taskId, task_id: taskId }),
       refreshCard(rows[0]),
       boardSay(task.channel_id,
         `${prefix}${taskId} 已指派给 ${st.agent_name[0].toUpperCase()+st.agent_name.slice(1)}，自动接单制作中。`),
@@ -558,20 +556,24 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       return Response.json({ ok: true, server_time: now, events });
     }
     const agents = await sb(
-      "agent_status?select=agent_name,quota_state,cooldown_until,last_seen,duty_until,activity,activity_task,activity_at,version_head,usage_pct,usage_reset,usage_synced_at&order=agent_name",
+      "agent_status?select=agent_name,quota_state,cooldown_until,last_seen,duty_until,version_head,usage_pct,usage_reset,usage_synced_at&order=agent_name",
       "GET");
-    // Self-heal stale activity (owner, 2026-12-28): activity pointing
-    // at a task not currently 已领取 by that agent is shown 空闲 and
-    // cleared, so the board never seats idle people at workstations.
-    const claimed = await sb(
-      `tasks?status=eq.${enc("已领取")}&select=task_id,assignee_name`, "GET");
-    const mine = new Set((claimed ?? []).map((t: any) =>
-      `${t.assignee_name}:${t.task_id}`));
+    // Working state is a projection of the event stream: newest open
+    // event per agent (2h lease guards a crashed window). Claimed
+    // tasks are events too, opened at assignment.
+    const since = new Date(Date.now() - 2 * 3600000).toISOString();
+    const open = await sb(
+      `agent_events?done_at=is.null&created_at=gt.${encodeURIComponent(since)}` +
+      "&select=agent_name,kind,summary,task_id,created_at&order=created_at.desc&limit=200", "GET");
+    const work: Record<string, any> = {};
+    for (const e of open ?? []) work[e.agent_name] ??= e;
     for (const a of agents ?? []) {
-      if (a.activity_task && !mine.has(`${a.agent_name}:${a.activity_task}`)) {
-        a.activity = "空闲"; a.activity_task = null;
-        setActivity(a.agent_name, "空闲").catch(() => {});
-      }
+      const e = work[a.agent_name];
+      a.activity = e ? (e.summary || "工作中")
+        : (a.cooldown_until && new Date(a.cooldown_until) > new Date() ? "冷却中" : "空闲");
+      a.activity_task = e?.task_id ?? null;
+      a.activity_at = e?.created_at ?? null;
+      a.working = !!e;
     }
     return Response.json({ ok: true, server_time: now, agents });
   }
@@ -590,12 +592,6 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
       patch.usage_reset = typeof p.usage_reset === "string"
         ? p.usage_reset.slice(0, 80) : null;
       patch.usage_synced_at = now;
-    }
-    if (typeof p.activity === "string" && p.activity) {
-      patch.activity = p.activity.slice(0, 60);
-      patch.activity_task = typeof p.activity_task === "string"
-        ? p.activity_task.slice(0, 80) : null;
-      patch.activity_at = now;
     }
     await setAgentStatus(name, patch);
     // Opportunistic sweep (owner optimisation 2026-12-28): heartbeats
@@ -624,6 +620,8 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
     } catch { /* sweep is best-effort; explicit sweep still exists */ }
     return Response.json({ ok: true, agent: name });
   }
+  if (action === "event_open") { await openEvent(name, JSON.parse(body || "{}")); return Response.json({ ok: true }); }
+  if (action === "event_done") { await closeEvents(name, JSON.parse(body || "{}")); return Response.json({ ok: true }); }
   if (action === "bid") {
     const st = (await sb(`agent_status?agent_name=eq.${name}&select=*`, "GET"))[0];
     if (st?.cooldown_until && new Date(st.cooldown_until) > new Date()) {
@@ -660,7 +658,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
         updated_at: now,
       });
     if (!rows?.length) return Response.json({ ok: false, error: "not assignee" }, { status: 409 });
-    await setActivity(name, "制作中", taskId);
+    await openEvent(name, { kind: "task", priority: 1, summary: taskId, task_id: taskId });
     return Response.json({ ok: true, agent: name, lease_minutes: 15 });
   }
   if (action === "status") {
@@ -746,7 +744,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
           task_id: taskId, actor_id: name, actor_name: name,
           action: "return", detail: `safety: ${p.detail ?? ""}`,
         });
-        await setActivity(name, "空闲");
+        await closeEvents(name, { task_id: taskId });
         await refreshCard(rows[0]);
         await boardSay(rows[0].channel_id,
           `<@${AGENT_BOT_IDS.selence}> ${taskId} 被安全拦截已挂起（${name} 退回），等你改提示词后重发。原因：${p.detail ?? "未说明"}`);
@@ -792,7 +790,7 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
           task_id: taskId, actor_id: name, actor_name: name,
           action: "return", detail: `${reason}: ${p.detail ?? ""}`,
         });
-        await setActivity(name, reason === "quota" ? "冷却中" : "空闲");
+        await closeEvents(name, { task_id: taskId });
         // Single announcement by TaskBoard (owner 2026-12-27): the
         // returner does not also post in channel; return info rides
         // on this one message.
@@ -815,11 +813,10 @@ async function agentApi(req: Request, body: string, intakeOnly = false): Promise
   if (action === "submit") {
     await setAgentStatus(name, {
       quota_state: "ok", last_success_at: now, cooldown_until: null, fail_streak: 0,
-      activity: "空闲", activity_task: null, activity_at: now,
     });
   }
-  if (action === "claim") { await setActivity(name, "制作中", taskId); await clearStaleActivity(taskId, name); }
-  if (action === "submit") await clearStaleActivity(taskId, name);
+  if (action === "claim") await openEvent(name, { kind: "task", priority: 1, summary: task.title ?? taskId, task_id: taskId });
+  if (action === "submit") await closeEvents(name, { task_id: taskId });
   await sb("task_events", "POST", {
     task_id: taskId, actor_id: name, actor_name: name, action,
     detail: resultUrl || task.status,
